@@ -1,0 +1,16 @@
+import api from "./api";
+
+export const authService = {
+  async register(payload) {
+    const res = await api.post("/auth/register", payload);
+    return res.data.data;
+  },
+  async login(payload) {
+    const res = await api.post("/auth/login", payload);
+    return res.data.data;
+  },
+  async me() {
+    const res = await api.get("/auth/me");
+    return res.data.data;
+  },
+};

@@ -18,4 +18,68 @@ This file documents the iterative engineering workflow, prompts, AI outputs, ide
   - Verified local toolchain (`Python 3.13.5`, `Node v24.13.0`, `npm 11.6.2`, `Git 2.52.0`) and confirmed port `5432` is currently closed.
   - Added `reference_code` (`SS-XXXXXXXX`) to `bookings` alongside UUID `id` for user-readable booking reference IDs on the UI.
   - Initialized the Git repository on `main` and documented the architecture in `ARCHITECTURE.md`.
-- **Related Git commit**: *(Pending initial commit at end of Phase 1)*
+- **Related Git commit**: `5157ba0` (`chore: initialize SeatSure repository with architecture and development log`)
+
+---
+
+## Entry 2 – Database Models, Migrations, Authentication & Events API
+- **Date**: 2026-12-07
+- **Prompt given to AI**:
+  > Implement Phase 2–4 backend modules: SQLAlchemy models (`User`, `Event`, `Hold`, `Booking`) with PostgreSQL constraints and Alembic initial migration, JWT authentication with role checks, and event CRUD + organizer dashboard endpoints.
+- **What AI generated**:
+  - Created `backend/app/models/` with UUID primary keys, UTC `DateTime(timezone=True)` columns, `CheckConstraint` invariants, `UniqueConstraint`s, and `ix_holds_event_status_expires`.
+  - Generated `0001_initial_schema.py` migration and verified PostgreSQL DDL via `flask db upgrade --sql`.
+  - Implemented `auth_service.py` / `routes/auth.py` (Werkzeug password hashing, `Flask-JWT-Extended`, `Flask-Limiter`) and `event_service.py` / `routes/events.py` / `routes/organizer.py`.
+- **What was incorrect or incomplete**:
+  - Initially `backend/app/__init__.py` imported `create_app` without guarding background sweeper startup against Flask debug reloader double-spawning; also `winget` PostgreSQL installation hit UAC stall and running `postgres.exe` outside the sandbox was denied, so `0001_initial_schema.py` was verified via offline Alembic SQL compilation (`--sql`) pending a running PostgreSQL instance.
+- **What I personally changed or verified**:
+  - Added `WERKZEUG_RUN_MAIN` guard on `start_hold_sweeper(app)` and enforced `ProductionConfig` startup checks for `DATABASE_URL` and non-default secrets.
+  - Verified `flask --app run.py db upgrade --sql` emits valid PostgreSQL DDL and `flask --app run.py routes` registers all 19 API endpoints plus `/api/health`.
+- **Related Git commit**: *(Pending final commit after verification)*
+
+---
+
+## Entry 3 – Transactional Seat Holds, Expiration, Idempotency & Reconciliation (G1–G5)
+- **Date**: 2026-12-07
+- **Prompt given to AI**:
+  > Implement Phases 5–7: row-locked seat holds (`SELECT ... FOR UPDATE`), lazy + background expiration sweeper, idempotent hold confirmation, cancellation inventory restoration, server-side authorization, and reconciliation verification.
+- **What AI generated**:
+  - Implemented `hold_service.py`, `expiration_service.py`, `sweeper.py`, `booking_service.py`, and `reconcile_service.py`.
+  - Used `SELECT ... FOR UPDATE` on `Event` first, then `Hold`/`Booking`, with `.execution_options(populate_existing=True)` so SQLAlchemy never serves stale identity-map attributes after lock contention.
+- **What was incorrect or incomplete**:
+  - Caught a subtle Flask-SQLAlchemy session pitfall: `@require_auth` queries `User` before the route handler, which auto-begins a SQLAlchemy transaction; calling `with db.session.begin():` inside services would raise `InvalidRequestError`. Also caught that `confirm_hold` must distinguish between an idempotent replay (`existing.hold_id == hold.id` -> `200 OK`) and key reuse across different holds (`409 IDEMPOTENCY_KEY_REUSED`).
+- **What I personally changed or verified**:
+  - Standardized explicit `db.session.commit()` / `db.session.rollback()` transaction boundaries in services instead of nested `db.session.begin()`.
+  - Added dual-source `Idempotency-Key` header or body support with conflict detection when both are sent and differ, and verified all modules compile via `python -m compileall app`.
+- **Related Git commit**: *(Pending final commit after verification)*
+
+---
+
+## Entry 4 – React Frontend Implementation (10 Pages, Countdown & Idempotent UI)
+- **Date**: 2026-12-07
+- **Prompt given to AI**:
+  > Build the complete React (JSX-only, Vite, Tailwind CSS, React Router, Axios, Lucide React) frontend with all 10 required pages, live hold countdown timers, real-time availability refresh, toast notifications, and idempotency key persistence.
+- **What AI generated**:
+  - Created modular `services/`, `context/` (`AuthContext`, `ToastContext`), `hooks/` (`useCountdown`), `layouts/` (`MainLayout`), `components/` (`EventCard`, `HoldCountdownBadge`, `ProtectedRoute`, `StatusBadge`, `EmptyState`, `LoadingSpinner`), and all 10 pages (`LandingPage`, `RegisterPage`, `LoginPage`, `UserDashboardPage`, `EventsPage`, `EventDetailsPage`, `MyBookingsPage`, `OrganizerDashboardPage`, `CreateEventPage`, `NotFoundPage`).
+- **What was incorrect or incomplete**:
+  - Initially `npm install` timed out inside the offline sandbox and had to be re-run outside the sandbox; also ensured `EventDetailsPage` and `MyBookingsPage` persist a stable `Idempotency-Key` per active `hold.id` so double-clicks or retries send the exact same key rather than generating a new UUID on every click.
+- **What I personally changed or verified**:
+  - Verified JSX-only codebase (no TypeScript files) and added `frontend/vercel.json` SPA rewrites for all client routes.
+  - Added Vitest + React Testing Library component tests in `frontend/src/__tests__/AppComponents.test.jsx`.
+- **Related Git commit**: *(Pending final commit after verification)*
+
+---
+
+## Entry 5 – Test Suite, Deployment Configs & Verification Status
+- **Date**: 2026-12-07
+- **Prompt given to AI**:
+  > Add comprehensive Pytest suites for auth, inventory, 50-thread concurrency, hold expiration, idempotency, authorization, and reconciliation alongside Render/Vercel configs and README.md.
+- **What AI generated**:
+  - Created `backend/tests/` (`conftest.py`, `test_validation_unit.py`, `test_auth.py`, `test_events_inventory.py`, `test_concurrency.py`, `test_expiration.py`, `test_idempotency.py`, `test_authorization.py`, `test_reconciliation.py`).
+  - Added `render.yaml`, `backend/Procfile`, `frontend/vercel.json`, and `README.md`.
+- **What was incorrect or incomplete**:
+  - In `conftest.py`, an `autouse` `clean_database` fixture initially depended on the PostgreSQL `app` fixture directly, causing `@pytest.mark.unit` tests to attempt a DB connection. Furthermore, because starting `postgres.exe` outside the sandbox was denied in this environment, the PostgreSQL-backed integration/concurrency tests could not be executed locally against a live server.
+- **What I personally changed or verified**:
+  - Updated `clean_database` in `conftest.py` to lazily resolve `app` via `request.getfixturevalue("app")` only for non-unit tests, then executed `pytest -m unit -v` (5/5 passed).
+  - Verified Alembic PostgreSQL DDL output via `flask --app run.py db upgrade --sql` and frontend tests/build.
+- **Related Git commit**: *(Pending final commit after verification)*

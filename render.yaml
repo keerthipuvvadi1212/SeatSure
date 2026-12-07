@@ -1,0 +1,37 @@
+databases:
+  - name: seatsure-db
+    databaseName: seatsure
+    user: seatsure
+    plan: free
+
+services:
+  - type: web
+    name: seatsure-api
+    runtime: python
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt && flask --app run.py db upgrade
+    startCommand: gunicorn --bind 0.0.0.0:$PORT --workers 2 --threads 8 --timeout 60 run:app
+    healthCheckPath: /api/health
+    envVars:
+      - key: FLASK_ENV
+        value: production
+      - key: FLASK_APP
+        value: run.py
+      - key: DATABASE_URL
+        fromDatabase:
+          name: seatsure-db
+          property: connectionString
+      - key: SECRET_KEY
+        generateValue: true
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: HOLD_TTL_SECONDS
+        value: "120"
+      - key: SWEEPER_INTERVAL_SECONDS
+        value: "10"
+      - key: ENABLE_SWEEPER
+        value: "true"
+      - key: RATELIMIT_ENABLED
+        value: "true"
+      - key: CORS_ORIGINS
+        sync: false
