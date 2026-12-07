@@ -35,7 +35,7 @@ This file documents the iterative engineering workflow, prompts, AI outputs, ide
 - **What I personally changed or verified**:
   - Added `WERKZEUG_RUN_MAIN` guard on `start_hold_sweeper(app)` and enforced `ProductionConfig` startup checks for `DATABASE_URL` and non-default secrets.
   - Verified `flask --app run.py db upgrade --sql` emits valid PostgreSQL DDL and `flask --app run.py routes` registers all 19 API endpoints plus `/api/health`.
-- **Related Git commit**: *(Pending final commit after verification)*
+- **Related Git commit**: `e8a1ed5` (`feat(backend): add models, migrations, API services, routes, and pytest suite`)
 
 ---
 
@@ -51,7 +51,7 @@ This file documents the iterative engineering workflow, prompts, AI outputs, ide
 - **What I personally changed or verified**:
   - Standardized explicit `db.session.commit()` / `db.session.rollback()` transaction boundaries in services instead of nested `db.session.begin()`.
   - Added dual-source `Idempotency-Key` header or body support with conflict detection when both are sent and differ, and verified all modules compile via `python -m compileall app`.
-- **Related Git commit**: *(Pending final commit after verification)*
+- **Related Git commit**: `e8a1ed5` (`feat(backend): add models, migrations, API services, routes, and pytest suite`)
 
 ---
 
@@ -66,7 +66,7 @@ This file documents the iterative engineering workflow, prompts, AI outputs, ide
 - **What I personally changed or verified**:
   - Verified JSX-only codebase (no TypeScript files) and added `frontend/vercel.json` SPA rewrites for all client routes.
   - Added Vitest + React Testing Library component tests in `frontend/src/__tests__/AppComponents.test.jsx`.
-- **Related Git commit**: *(Pending final commit after verification)*
+- **Related Git commit**: `d0c8a52` (`feat(frontend,docs): add React UI, Vitest suite, Render/Vercel configs, and documentation`)
 
 ---
 
@@ -82,4 +82,4 @@ This file documents the iterative engineering workflow, prompts, AI outputs, ide
 - **What I personally changed or verified**:
   - Updated `clean_database` in `conftest.py` to lazily resolve `app` via `request.getfixturevalue("app")` only for non-unit tests, then executed `pytest -m unit -v` (5/5 passed).
   - Verified Alembic PostgreSQL DDL output via `flask --app run.py db upgrade --sql` and frontend tests/build.
-- **Related Git commit**: *(Pending final commit after verification)*
+- **Related Git commit**: `d0c8a52` (`feat(frontend,docs): add React UI, Vitest suite, Render/Vercel configs, and documentation`)
