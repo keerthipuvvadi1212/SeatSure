@@ -1,0 +1,83 @@
+import os
+from datetime import timedelta
+
+
+def _normalize_database_url(url: str | None) -> str | None:
+    """Normalize postgres:// URLs from PaaS providers (e.g., Render) to psycopg3 driver."""
+    if not url:
+        return url
+    if url.startswith("postgres://"):
+        return url.replace("postgres://", "postgresql+psycopg://", 1)
+    if url.startswith("postgresql://") and "+psycopg" not in url:
+        return url.replace("postgresql://", "postgresql+psycopg://", 1)
+    return url
+
+
+class BaseConfig:
+    SECRET_KEY = os.getenv("SECRET_KEY", "dev-insecure-secret-change-me")
+    JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "dev-insecure-jwt-secret-change-me")
+    SQLALCHEMY_DATABASE_URI = _normalize_database_url(
+        os.getenv("DATABASE_URL", "postgresql+psycopg://postgres:postgres@localhost:5432/seatsure")
+    )
+    SQLALCHEMY_TRACK_MODIFICATIONS = False
+    SQLALCHEMY_ENGINE_OPTIONS = {
+        "pool_pre_ping": True,
+        "pool_size": int(os.getenv("DB_POOL_SIZE", "15")),
+        "max_overflow": int(os.getenv("DB_MAX_OVERFLOW", "30")),
+    }
+    JWT_ACCESS_TOKEN_EXPIRES = timedelta(
+        seconds=int(os.getenv("JWT_ACCESS_TOKEN_EXPIRES_SECONDS", "86400"))
+    )
+    JWT_TOKEN_LOCATION = ["headers"]
+    HOLD_TTL_SECONDS = int(os.getenv("HOLD_TTL_SECONDS", "120"))
+    SWEEPER_INTERVAL_SECONDS = int(os.getenv("SWEEPER_INTERVAL_SECONDS", "10"))
+    ENABLE_SWEEPER = os.getenv("ENABLE_SWEEPER", "true").lower() == "true"
+    CORS_ORIGINS = [
+        origin.strip()
+        for origin in os.getenv("CORS_ORIGINS", "http://localhost:5173").split(",")
+        if origin.strip()
+    ]
+    RATELIMIT_ENABLED = os.getenv("RATELIMIT_ENABLED", "true").lower() == "true"
+    RATELIMIT_STORAGE_URI = os.getenv("RATELIMIT_STORAGE_URI", "memory://")
+    DEBUG = False
+    TESTING = False
+
+
+class DevelopmentConfig(BaseConfig):
+    DEBUG = True
+
+
+class TestingConfig(BaseConfig):
+    TESTING = True
+    DEBUG = False
+    SQLALCHEMY_DATABASE_URI = _normalize_database_url(
+        os.getenv(
+            "TEST_DATABASE_URL",
+            os.getenv("DATABASE_URL", "postgresql+psycopg://postgres:postgres@localhost:5432/seatsure_test"),
+        )
+    )
+    SQLALCHEMY_ENGINE_OPTIONS = {
+        "pool_pre_ping": True,
+        "pool_size": 25,
+        "max_overflow": 50,
+    }
+    ENABLE_SWEEPER = False
+    RATELIMIT_ENABLED = False
+
+
+class ProductionConfig(BaseConfig):
+    DEBUG = False
+    TESTING = False
+
+    def __init__(self):
+        if not os.getenv("DATABASE_URL"):
+            raise RuntimeError("DATABASE_URL must be set in production")
+        if self.SECRET_KEY.startswith("dev-insecure") or self.JWT_SECRET_KEY.startswith("dev-insecure"):
+            raise RuntimeError("SECRET_KEY and JWT_SECRET_KEY must be configured in production")
+
+
+CONFIG_MAP = {
+    "development": DevelopmentConfig,
+    "testing": TestingConfig,
+    "production": ProductionConfig,
+}
