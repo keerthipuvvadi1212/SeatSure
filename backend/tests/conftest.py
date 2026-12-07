@@ -1,12 +1,15 @@
 import os
 import sys
 from pathlib import Path
+from dotenv import load_dotenv
 import pytest
 from sqlalchemy import text
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
+
+load_dotenv(BACKEND_DIR / ".env")
 
 from app import create_app  # noqa: E402
 from app.extensions import db  # noqa: E402
