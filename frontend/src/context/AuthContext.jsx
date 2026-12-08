@@ -3,6 +3,14 @@ import { authService } from "../services/authService";
 
 const AuthContext = createContext(null);
 
+function resolveCanonicalRole(user) {
+  if (!user) return null;
+  if (user.canonical_role) return user.canonical_role;
+  if (user.role === "organizer" || user.role === "provider") return "provider";
+  if (user.role === "admin") return "admin";
+  return "consumer";
+}
+
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -56,19 +64,24 @@ export function AuthProvider({ children }) {
     setUser(null);
   }, []);
 
-  const value = useMemo(
-    () => ({
+  const value = useMemo(() => {
+    const canonicalRole = resolveCanonicalRole(user);
+    const roles = user?.roles || (canonicalRole ? [canonicalRole] : []);
+    return {
       user,
       loading,
+      canonicalRole,
+      roles,
       isAuthenticated: Boolean(user),
-      isOrganizer: user?.role === "organizer",
+      isAdmin: canonicalRole === "admin" || roles.includes("admin"),
+      isProvider: canonicalRole === "provider" || roles.includes("provider"),
+      isOrganizer: canonicalRole === "provider" || roles.includes("provider"),
       login,
       register,
       logout,
       refreshUser: loadSession,
-    }),
-    [user, loading, login, register, logout, loadSession]
-  );
+    };
+  }, [user, loading, login, register, logout, loadSession]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

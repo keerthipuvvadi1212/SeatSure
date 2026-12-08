@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Ticket, Clock, CalendarDays, ArrowRight, CheckCircle2, XCircle } from "lucide-react";
+import { Ticket, Clock, Compass, ArrowRight, CheckCircle2, XCircle } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
 import { bookingService } from "../services/bookingService";
-import { eventService } from "../services/eventService";
 import { holdService } from "../services/holdService";
+import { reservationService } from "../services/reservationService";
+import { domainService } from "../services/domainService";
 import { extractErrorMessage, formatEventDate, generateIdempotencyKey } from "../utils/formatters";
+import { getDomainMeta } from "../utils/domainMeta";
 import LoadingSpinner from "../components/LoadingSpinner";
 import EmptyState from "../components/EmptyState";
 import HoldCountdownBadge from "../components/HoldCountdownBadge";
@@ -16,25 +18,31 @@ export default function UserDashboardPage() {
   const { user } = useAuth();
   const toast = useToast();
 
-  const [bookings, setBookings] = useState([]);
-  const [holds, setHolds] = useState([]);
-  const [upcomingEvents, setUpcomingEvents] = useState([]);
+  const [resHolds, setResHolds] = useState([]);
+  const [reservations, setReservations] = useState([]);
+  const [eventHolds, setEventHolds] = useState([]);
+  const [eventBookings, setEventBookings] = useState([]);
+  const [domains, setDomains] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [busyHoldId, setBusyHoldId] = useState(null);
-  const [idempotencyKeys, setIdempotencyKeys] = useState({});
+  const [busyId, setBusyId] = useState(null);
+  const [idemKeys, setIdemKeys] = useState({});
 
   const loadDashboard = useCallback(async () => {
     try {
-      const [myBookings, myHolds, events] = await Promise.all([
-        bookingService.listMy(),
+      const [rHolds, rList, eHolds, eBookings, doms] = await Promise.all([
+        reservationService.listHolds(),
+        reservationService.listMy(),
         holdService.list(),
-        eventService.list({ upcoming: "true" }),
+        bookingService.listMy(),
+        domainService.list(),
       ]);
-      setBookings(myBookings);
-      setHolds(myHolds);
-      setUpcomingEvents(events.slice(0, 4));
+      setResHolds(rHolds);
+      setReservations(rList);
+      setEventHolds(eHolds);
+      setEventBookings(eBookings);
+      setDomains(doms);
     } catch (err) {
-      toast.error(extractErrorMessage(err, "Failed to load dashboard data."));
+      toast.error(extractErrorMessage(err, "Failed to load dashboard."));
     } finally {
       setLoading(false);
     }
@@ -44,47 +52,59 @@ export default function UserDashboardPage() {
     loadDashboard();
   }, [loadDashboard]);
 
-  const getKeyForHold = (holdId) => {
-    if (idempotencyKeys[holdId]) return idempotencyKeys[holdId];
+  const getKey = (holdId) => {
+    if (idemKeys[holdId]) return idemKeys[holdId];
     const generated = generateIdempotencyKey();
-    setIdempotencyKeys((prev) => ({ ...prev, [holdId]: generated }));
+    setIdemKeys((prev) => ({ ...prev, [holdId]: generated }));
     return generated;
   };
 
-  const handleConfirmHold = async (holdId) => {
-    setBusyHoldId(holdId);
+  const handleConfirm = async (hold) => {
+    setBusyId(hold.id);
     try {
-      const key = getKeyForHold(holdId);
-      const res = await holdService.confirm(holdId, key);
-      toast.success(`Booking confirmed! Reference: ${res.booking.reference_code}`);
+      if (hold._source === "legacy_event") {
+        const res = await holdService.confirm(hold.id, getKey(hold.id));
+        toast.success(`Confirmed! Reference: ${res.booking.reference_code}`);
+      } else {
+        const res = await reservationService.confirmHold(hold.id, getKey(hold.id));
+        toast.success(`Confirmed! Reference: ${res.reservation.reference_code}`);
+      }
       await loadDashboard();
     } catch (err) {
-      toast.error(extractErrorMessage(err, "Could not confirm hold."));
+      toast.error(extractErrorMessage(err, "Confirmation failed."));
       await loadDashboard();
     } finally {
-      setBusyHoldId(null);
+      setBusyId(null);
     }
   };
 
-  const handleCancelHold = async (holdId) => {
-    setBusyHoldId(holdId);
+  const handleCancel = async (hold) => {
+    setBusyId(hold.id);
     try {
-      await holdService.cancel(holdId);
-      toast.info("Hold cancelled and seats returned to inventory.");
+      if (hold._source === "legacy_event") await holdService.cancel(hold.id);
+      else await reservationService.cancelHold(hold.id);
+      toast.info("Hold cancelled and inventory restored.");
       await loadDashboard();
     } catch (err) {
-      toast.error(extractErrorMessage(err, "Could not cancel hold."));
+      toast.error(extractErrorMessage(err, "Cancellation failed."));
     } finally {
-      setBusyHoldId(null);
+      setBusyId(null);
     }
   };
 
   if (loading) {
-    return <LoadingSpinner label="Loading your dashboard..." />;
+    return <LoadingSpinner label="Loading consumer dashboard..." />;
   }
 
-  const activeHolds = holds.filter((h) => h.status === "active");
-  const confirmedBookings = bookings.filter((b) => b.status === "confirmed");
+  const activeHolds = [
+    ...resHolds.filter((h) => h.status === "active").map((h) => ({ ...h, _source: "resource" })),
+    ...eventHolds.filter((h) => h.status === "active").map((h) => ({ ...h, _source: "legacy_event" })),
+  ];
+
+  const allConfirmed = [
+    ...reservations.filter((r) => r.status === "confirmed").map((r) => ({ ...r, _source: "resource" })),
+    ...eventBookings.filter((b) => b.status === "confirmed").map((b) => ({ ...b, _source: "legacy_event" })),
+  ];
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
@@ -92,119 +112,99 @@ export default function UserDashboardPage() {
         <div>
           <h1 className="text-2xl font-bold text-navy-900">Welcome back, {user?.full_name}</h1>
           <p className="mt-1 text-sm text-slate-600">
-            Track your active seat holds, confirmed tickets, and upcoming events.
+            Manage active timed holds, confirmed reservations, and browse all six reservation domains.
           </p>
         </div>
         <div className="flex items-center gap-3">
           <Link
             to="/bookings"
-            className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-navy-900 hover:bg-slate-50 transition"
+            className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-navy-900 hover:bg-slate-50"
           >
-            All Bookings
+            Reservation History
           </Link>
           <Link
-            to="/events"
-            className="inline-flex items-center gap-1.5 rounded-xl bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700 transition"
+            to="/resources"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700"
           >
-            Explore Events
-            <ArrowRight className="h-4 w-4" />
+            Explore Resources <ArrowRight className="h-4 w-4" />
           </Link>
         </div>
       </div>
 
-      {/* KPI Summary */}
+      {/* KPIs */}
       <div className="mt-6 grid gap-4 sm:grid-cols-3">
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <div className="flex items-center justify-between">
-            <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-              Confirmed Bookings
-            </p>
+          <div className="flex items-center justify-between text-xs font-semibold uppercase text-slate-500">
+            <span>Confirmed Reservations</span>
             <Ticket className="h-5 w-5 text-emerald-600" />
           </div>
-          <p className="mt-2 text-3xl font-extrabold text-navy-900">{confirmedBookings.length}</p>
-          <p className="mt-1 text-xs text-slate-500">{bookings.length} total historical bookings</p>
+          <p className="mt-2 text-3xl font-extrabold text-navy-900">{allConfirmed.length}</p>
         </div>
-
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <div className="flex items-center justify-between">
-            <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-              Active Seat Holds
-            </p>
+          <div className="flex items-center justify-between text-xs font-semibold uppercase text-slate-500">
+            <span>Active Holds</span>
             <Clock className="h-5 w-5 text-amber-600" />
           </div>
           <p className="mt-2 text-3xl font-extrabold text-navy-900">{activeHolds.length}</p>
-          <p className="mt-1 text-xs text-slate-500">Confirm before the countdown expires</p>
         </div>
-
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <div className="flex items-center justify-between">
-            <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-              Upcoming Events
-            </p>
-            <CalendarDays className="h-5 w-5 text-brand-600" />
+          <div className="flex items-center justify-between text-xs font-semibold uppercase text-slate-500">
+            <span>Active Domains</span>
+            <Compass className="h-5 w-5 text-brand-600" />
           </div>
-          <p className="mt-2 text-3xl font-extrabold text-navy-900">{upcomingEvents.length}</p>
-          <p className="mt-1 text-xs text-slate-500">Live availability across open venues</p>
+          <p className="mt-2 text-3xl font-extrabold text-navy-900">{domains.length}</p>
         </div>
       </div>
 
       <div className="mt-8 grid gap-8 lg:grid-cols-2">
-        {/* Active Holds */}
         <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
           <div className="flex items-center justify-between">
-            <h2 className="text-lg font-bold text-navy-900">Active Holds</h2>
+            <h2 className="text-lg font-bold text-navy-900">Active Timed Holds</h2>
             <Link to="/bookings" className="text-xs font-semibold text-brand-600 hover:underline">
-              Manage holds
+              View all
             </Link>
           </div>
-
           <div className="mt-4 space-y-3">
             {activeHolds.length === 0 ? (
               <EmptyState
                 icon={Clock}
                 title="No active holds"
-                description="Hold seats on any event page to lock inventory for 120 seconds."
-                actionLabel="Browse Events"
-                actionTo="/events"
+                description="Place a temporary hold on any event, GPU cluster, EV charger, lab, parking spot, or dock."
+                actionLabel="Browse Resources"
+                actionTo="/resources"
               />
             ) : (
               activeHolds.map((hold) => (
-                <div
-                  key={hold.id}
-                  className="rounded-xl border border-amber-200 bg-amber-50/40 p-4"
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-2">
+                <div key={hold.id} className="rounded-xl border border-amber-200 bg-amber-50/40 p-4">
+                  <div className="flex items-start justify-between gap-2">
                     <div>
-                      <Link
-                        to={`/events/${hold.event_id}`}
-                        className="font-semibold text-navy-900 hover:text-brand-600"
-                      >
-                        {hold.event_name}
-                      </Link>
-                      <p className="mt-0.5 text-xs text-slate-600">
-                        {hold.quantity} {hold.quantity === 1 ? "seat" : "seats"} • {hold.event_location}
+                      <p className="font-semibold text-navy-900">
+                        {hold.resource_title || hold.event_name}
+                      </p>
+                      <p className="text-xs text-slate-600">
+                        Qty {hold.quantity} • {hold.domain_name || "Event Booking"}
                       </p>
                     </div>
                     <HoldCountdownBadge expiresAt={hold.expires_at} onExpire={loadDashboard} />
                   </div>
-                  <div className="mt-3 flex items-center gap-2">
+                  <div className="mt-3 flex gap-2">
                     <button
                       type="button"
-                      disabled={busyHoldId === hold.id}
-                      onClick={() => handleConfirmHold(hold.id)}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+                      disabled={busyId === hold.id}
+                      onClick={() => handleConfirm(hold)}
+                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
                     >
                       <CheckCircle2 className="h-3.5 w-3.5" />
-                      {busyHoldId === hold.id ? "Processing..." : "Confirm Booking"}
+                      Confirm
                     </button>
                     <button
                       type="button"
-                      disabled={busyHoldId === hold.id}
-                      onClick={() => handleCancelHold(hold.id)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                      disabled={busyId === hold.id}
+                      onClick={() => handleCancel(hold)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
                     >
                       <XCircle className="h-3.5 w-3.5" />
-                      Release Hold
+                      Release
                     </button>
                   </div>
                 </div>
@@ -213,49 +213,37 @@ export default function UserDashboardPage() {
           </div>
         </section>
 
-        {/* Recently Booked Events */}
         <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
           <div className="flex items-center justify-between">
-            <h2 className="text-lg font-bold text-navy-900">Recent Bookings</h2>
+            <h2 className="text-lg font-bold text-navy-900">Recent Confirmed Reservations</h2>
             <Link to="/bookings" className="text-xs font-semibold text-brand-600 hover:underline">
-              View history
+              Full history
             </Link>
           </div>
-
           <div className="mt-4 space-y-3">
-            {bookings.length === 0 ? (
+            {allConfirmed.length === 0 ? (
               <EmptyState
                 icon={Ticket}
-                title="No bookings yet"
-                description="Once you confirm a hold, your booking reference ID will appear here."
-                actionLabel="Find an Event"
-                actionTo="/events"
+                title="No confirmed reservations yet"
+                description="Confirmed reservations display their SS-reference code here."
+                actionLabel="Explore Domains"
+                actionTo="/domains"
               />
             ) : (
-              bookings.slice(0, 4).map((booking) => (
-                <div
-                  key={booking.id}
-                  className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 p-4"
-                >
+              allConfirmed.slice(0, 4).map((item) => (
+                <div key={item.id} className="flex items-center justify-between rounded-xl border border-slate-200 p-4">
                   <div>
                     <div className="flex items-center gap-2">
-                      <span className="font-mono text-xs font-bold text-brand-700">
-                        {booking.reference_code}
-                      </span>
-                      <StatusBadge status={booking.status} />
+                      <span className="font-mono text-xs font-bold text-brand-700">{item.reference_code}</span>
+                      <StatusBadge status={item.status} />
                     </div>
-                    <p className="mt-1 text-sm font-semibold text-navy-900">{booking.event_name}</p>
+                    <p className="mt-1 text-sm font-semibold text-navy-900">
+                      {item.resource_title || item.event_name}
+                    </p>
                     <p className="text-xs text-slate-500">
-                      {booking.quantity} {booking.quantity === 1 ? "seat" : "seats"} •{" "}
-                      {formatEventDate(booking.event_date)}
+                      Qty {item.quantity} • {formatEventDate(item.slot_start || item.event_date || item.created_at)}
                     </p>
                   </div>
-                  <Link
-                    to={`/events/${booking.event_id}`}
-                    className="shrink-0 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                  >
-                    Event
-                  </Link>
                 </div>
               ))
             )}
@@ -263,33 +251,30 @@ export default function UserDashboardPage() {
         </section>
       </div>
 
-      {/* Upcoming Events Strip */}
+      {/* Browse Domains Strip */}
       <section className="mt-8 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-bold text-navy-900">Upcoming Events Open for Booking</h2>
-          <Link to="/events" className="text-xs font-semibold text-brand-600 hover:underline">
-            See all events
-          </Link>
-        </div>
-        {upcomingEvents.length === 0 ? (
-          <p className="mt-4 text-sm text-slate-500">No upcoming events right now.</p>
-        ) : (
-          <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {upcomingEvents.map((ev) => (
+        <h2 className="text-lg font-bold text-navy-900">Quick Launch by Domain</h2>
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {domains.map((dom) => {
+            const meta = getDomainMeta(dom.slug);
+            const Icon = meta.icon;
+            return (
               <Link
-                key={ev.id}
-                to={`/events/${ev.id}`}
-                className="rounded-xl border border-slate-200 p-4 hover:border-brand-300 hover:bg-brand-50/20 transition"
+                key={dom.id}
+                to={`/resources?domain=${dom.slug}`}
+                className="flex items-center gap-3 rounded-xl border border-slate-200 p-3.5 hover:border-brand-300 hover:bg-brand-50/20 transition"
               >
-                <p className="text-sm font-bold text-navy-900 line-clamp-1">{ev.name}</p>
-                <p className="mt-1 text-xs text-slate-500 truncate">{ev.location}</p>
-                <p className="mt-2 text-xs font-semibold text-emerald-700">
-                  {ev.remaining_seats} / {ev.capacity} seats left
-                </p>
+                <span className={`flex h-9 w-9 items-center justify-center rounded-lg border ${meta.badgeClass}`}>
+                  <Icon className="h-4 w-4" />
+                </span>
+                <div>
+                  <p className="text-sm font-bold text-navy-900">{dom.name}</p>
+                  <p className="text-xs text-slate-500">{dom.active_resource_count} active resources</p>
+                </div>
               </Link>
-            ))}
-          </div>
-        )}
+            );
+          })}
+        </div>
       </section>
     </div>
   );

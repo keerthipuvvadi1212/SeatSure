@@ -6,12 +6,18 @@ import ProtectedRoute from "./components/ProtectedRoute";
 import LandingPage from "./pages/LandingPage";
 import RegisterPage from "./pages/RegisterPage";
 import LoginPage from "./pages/LoginPage";
+import DomainDiscoveryPage from "./pages/DomainDiscoveryPage";
+import ResourcesPage from "./pages/ResourcesPage";
+import ResourceDetailsPage from "./pages/ResourceDetailsPage";
 import UserDashboardPage from "./pages/UserDashboardPage";
 import EventsPage from "./pages/EventsPage";
 import EventDetailsPage from "./pages/EventDetailsPage";
 import MyBookingsPage from "./pages/MyBookingsPage";
 import OrganizerDashboardPage from "./pages/OrganizerDashboardPage";
 import CreateEventPage from "./pages/CreateEventPage";
+import ProviderDashboardPage from "./pages/ProviderDashboardPage";
+import AddResourcePage from "./pages/AddResourcePage";
+import AdminDashboardPage from "./pages/AdminDashboardPage";
 import NotFoundPage from "./pages/NotFoundPage";
 
 export default function App() {
@@ -24,6 +30,9 @@ export default function App() {
               <Route path="/" element={<LandingPage />} />
               <Route path="/register" element={<RegisterPage />} />
               <Route path="/login" element={<LoginPage />} />
+              <Route path="/domains" element={<DomainDiscoveryPage />} />
+              <Route path="/resources" element={<ResourcesPage />} />
+              <Route path="/resources/:id" element={<ResourceDetailsPage />} />
               <Route path="/events" element={<EventsPage />} />
               <Route path="/events/:id" element={<EventDetailsPage />} />
 
@@ -44,9 +53,33 @@ export default function App() {
                 }
               />
               <Route
+                path="/reservations"
+                element={
+                  <ProtectedRoute>
+                    <MyBookingsPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/provider"
+                element={
+                  <ProtectedRoute requiredRole={["provider", "organizer"]}>
+                    <ProviderDashboardPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/provider/resources/new"
+                element={
+                  <ProtectedRoute requiredRole={["provider", "organizer"]}>
+                    <AddResourcePage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
                 path="/organizer"
                 element={
-                  <ProtectedRoute requiredRole="organizer">
+                  <ProtectedRoute requiredRole={["provider", "organizer"]}>
                     <OrganizerDashboardPage />
                   </ProtectedRoute>
                 }
@@ -54,8 +87,16 @@ export default function App() {
               <Route
                 path="/organizer/events/new"
                 element={
-                  <ProtectedRoute requiredRole="organizer">
+                  <ProtectedRoute requiredRole={["provider", "organizer"]}>
                     <CreateEventPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/admin"
+                element={
+                  <ProtectedRoute requiredRole="admin">
+                    <AdminDashboardPage />
                   </ProtectedRoute>
                 }
               />

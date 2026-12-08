@@ -10,11 +10,14 @@ import {
   Menu,
   X,
   PlusCircle,
+  Compass,
+  Layers,
+  ShieldAlert,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 
 export default function MainLayout() {
-  const { user, isAuthenticated, isOrganizer, logout } = useAuth();
+  const { user, canonicalRole, isAuthenticated, isProvider, isAdmin, logout } = useAuth();
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -41,13 +44,21 @@ export default function MainLayout() {
             </div>
             <div>
               <span className="text-lg font-extrabold tracking-tight text-navy-900">SeatSure</span>
-              <span className="ml-2 hidden rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-600 sm:inline-block">
-                Verified Inventory
+              <span className="ml-2 hidden rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-600 lg:inline-block">
+                Multi-Domain Engine
               </span>
             </div>
           </Link>
 
           <nav className="hidden items-center gap-1 md:flex">
+            <NavLink to="/domains" className={navLinkClass}>
+              <Compass className="h-4 w-4" />
+              Domains
+            </NavLink>
+            <NavLink to="/resources" className={navLinkClass}>
+              <Layers className="h-4 w-4" />
+              Resources
+            </NavLink>
             <NavLink to="/events" className={navLinkClass}>
               <CalendarDays className="h-4 w-4" />
               Events
@@ -60,21 +71,27 @@ export default function MainLayout() {
                 </NavLink>
                 <NavLink to="/bookings" className={navLinkClass}>
                   <BookmarkCheck className="h-4 w-4" />
-                  My Bookings
+                  Reservations
                 </NavLink>
               </>
             )}
-            {isOrganizer && (
+            {isProvider && (
               <>
-                <NavLink to="/organizer" className={navLinkClass}>
+                <NavLink to="/provider" className={navLinkClass}>
                   <Briefcase className="h-4 w-4" />
-                  Organizer
+                  Provider
                 </NavLink>
-                <NavLink to="/organizer/events/new" className={navLinkClass}>
+                <NavLink to="/provider/resources/new" className={navLinkClass}>
                   <PlusCircle className="h-4 w-4" />
-                  Create Event
+                  Add Resource
                 </NavLink>
               </>
+            )}
+            {isAdmin && (
+              <NavLink to="/admin" className={navLinkClass}>
+                <ShieldAlert className="h-4 w-4" />
+                Admin
+              </NavLink>
             )}
           </nav>
 
@@ -88,7 +105,7 @@ export default function MainLayout() {
                   <div className="text-left leading-tight">
                     <p className="text-xs font-semibold text-navy-900">{user?.full_name}</p>
                     <p className="text-[10px] font-medium uppercase tracking-wide text-slate-500">
-                      {user?.role}
+                      {canonicalRole}
                     </p>
                   </div>
                 </div>
@@ -132,6 +149,14 @@ export default function MainLayout() {
         {mobileOpen && (
           <div className="border-t border-slate-200 bg-white px-4 py-4 md:hidden">
             <div className="flex flex-col gap-1.5">
+              <NavLink to="/domains" className={navLinkClass} onClick={() => setMobileOpen(false)}>
+                <Compass className="h-4 w-4" />
+                Domains
+              </NavLink>
+              <NavLink to="/resources" className={navLinkClass} onClick={() => setMobileOpen(false)}>
+                <Layers className="h-4 w-4" />
+                Resources
+              </NavLink>
               <NavLink to="/events" className={navLinkClass} onClick={() => setMobileOpen(false)}>
                 <CalendarDays className="h-4 w-4" />
                 Events
@@ -144,25 +169,31 @@ export default function MainLayout() {
                   </NavLink>
                   <NavLink to="/bookings" className={navLinkClass} onClick={() => setMobileOpen(false)}>
                     <BookmarkCheck className="h-4 w-4" />
-                    My Bookings
+                    My Reservations
                   </NavLink>
                 </>
               )}
-              {isOrganizer && (
+              {isProvider && (
                 <>
-                  <NavLink to="/organizer" className={navLinkClass} onClick={() => setMobileOpen(false)}>
+                  <NavLink to="/provider" className={navLinkClass} onClick={() => setMobileOpen(false)}>
                     <Briefcase className="h-4 w-4" />
-                    Organizer Dashboard
+                    Provider Console
                   </NavLink>
                   <NavLink
-                    to="/organizer/events/new"
+                    to="/provider/resources/new"
                     className={navLinkClass}
                     onClick={() => setMobileOpen(false)}
                   >
                     <PlusCircle className="h-4 w-4" />
-                    Create Event
+                    Add Resource
                   </NavLink>
                 </>
+              )}
+              {isAdmin && (
+                <NavLink to="/admin" className={navLinkClass} onClick={() => setMobileOpen(false)}>
+                  <ShieldAlert className="h-4 w-4" />
+                  Admin Console
+                </NavLink>
               )}
               <div className="my-2 border-t border-slate-100 pt-2">
                 {isAuthenticated ? (
@@ -207,16 +238,21 @@ export default function MainLayout() {
           <div className="flex items-center gap-2 font-semibold text-navy-900">
             <Ticket className="h-4 w-4 text-brand-600" />
             <span>SeatSure</span>
-            <span className="font-normal text-slate-400">• Concurrent Event Reservation Platform</span>
+            <span className="font-normal text-slate-400">
+              • Universal Multi-Domain Resource Reservation Platform
+            </span>
           </div>
           <div className="flex items-center gap-5">
+            <Link to="/domains" className="hover:text-navy-900">
+              6 Domains
+            </Link>
+            <Link to="/resources" className="hover:text-navy-900">
+              Browse Resources
+            </Link>
             <Link to="/events" className="hover:text-navy-900">
-              Browse Events
+              Events
             </Link>
-            <Link to="/register" className="hover:text-navy-900">
-              Create Account
-            </Link>
-            <span>Atomic Seat Locking • PostgreSQL Backed</span>
+            <span>Atomic Row Locking • PostgreSQL Backed</span>
           </div>
         </div>
       </footer>

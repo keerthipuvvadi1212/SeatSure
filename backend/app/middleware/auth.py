@@ -1,7 +1,7 @@
 from functools import wraps
 from flask_jwt_extended import get_jwt_identity, verify_jwt_in_request
 from app.extensions import db, jwt
-from app.models.user import User
+from app.models.user import Provider, User, canonicalize_role
 from app.utils.errors import AppError
 from app.utils.responses import error_response
 from app.utils.validators import parse_uuid
@@ -33,7 +33,38 @@ def get_current_user() -> User:
     user = db.session.get(User, user_id)
     if user is None:
         raise AppError("Authenticated user not found", status_code=401, code="UNAUTHORIZED")
+    if not user.is_active:
+        raise AppError("Your account has been suspended", status_code=403, code="ACCOUNT_SUSPENDED")
     return user
+
+
+def user_has_any_role(user: User, allowed_roles: tuple[str, ...]) -> bool:
+    allowed_canonical = {canonicalize_role(r) for r in allowed_roles}
+    user_roles = set(user.get_role_names())
+    return not user_roles.isdisjoint(allowed_canonical)
+
+
+def require_approved_provider(user: User) -> Provider:
+    provider = user.provider_profile
+    if provider is None:
+        raise AppError(
+            "Provider profile is required for this operation",
+            status_code=403,
+            code="PROVIDER_REQUIRED",
+        )
+    if provider.status == "suspended":
+        raise AppError(
+            "Your provider account is suspended and cannot manage resources",
+            status_code=403,
+            code="PROVIDER_SUSPENDED",
+        )
+    if provider.status != "approved":
+        raise AppError(
+            "Your provider account is awaiting administrator approval",
+            status_code=403,
+            code="PROVIDER_PENDING",
+        )
+    return provider
 
 
 def require_auth(fn):
@@ -52,7 +83,7 @@ def require_role(*roles: str):
         def wrapper(*args, **kwargs):
             verify_jwt_in_request()
             user = get_current_user()
-            if user.role not in roles:
+            if not user_has_any_role(user, roles):
                 raise AppError(
                     "You do not have permission to perform this action",
                     status_code=403,

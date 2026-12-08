@@ -15,7 +15,9 @@ export default function RegisterPage() {
     email: "",
     password: "",
     confirmPassword: "",
-    role: "user",
+    role: "consumer",
+    organization_name: "",
+    provider_type: "general",
   });
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -49,14 +51,22 @@ export default function RegisterPage() {
 
     setSubmitting(true);
     try {
-      const user = await register({
+      const payload = {
         full_name: form.full_name.trim(),
         email: form.email.trim(),
         password: form.password,
         role: form.role,
-      });
+      };
+      if (form.role === "provider") {
+        payload.organization_name = form.organization_name.trim() || form.full_name.trim();
+        payload.provider_type = form.provider_type;
+      }
+      const user = await register(payload);
       toast.success(`Welcome to SeatSure, ${user.full_name}!`);
-      navigate(user.role === "organizer" ? "/organizer" : "/dashboard", { replace: true });
+      const targetRole = user.canonical_role || user.role;
+      navigate(targetRole === "provider" || targetRole === "organizer" ? "/provider" : "/dashboard", {
+        replace: true,
+      });
     } catch (err) {
       setError(extractErrorMessage(err, "Registration failed. Please check your details."));
     } finally {
@@ -73,7 +83,7 @@ export default function RegisterPage() {
           </div>
           <div>
             <h1 className="text-xl font-bold text-navy-900">Create your account</h1>
-            <p className="text-xs text-slate-500">Join SeatSure as an attendee or organizer</p>
+            <p className="text-xs text-slate-500">Join SeatSure as a Consumer or Resource Provider</p>
           </div>
         </div>
 
@@ -119,7 +129,7 @@ export default function RegisterPage() {
 
           <div>
             <label htmlFor="role" className="block text-sm font-medium text-navy-900">
-              Account Type
+              Account Role
             </label>
             <select
               id="role"
@@ -128,10 +138,49 @@ export default function RegisterPage() {
               onChange={handleChange}
               className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-navy-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-100"
             >
-              <option value="user">Attendee (Browse & book events)</option>
-              <option value="organizer">Organizer (Publish & manage events)</option>
+              <option value="consumer">Consumer (Attendee, Researcher, EV Owner, Driver)</option>
+              <option value="provider">Provider (Event Organizer, Lab, EV Hub, Parking, Warehouse)</option>
             </select>
           </div>
+
+          {form.role === "provider" && (
+            <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+              <div>
+                <label htmlFor="organization_name" className="block text-xs font-semibold text-navy-900">
+                  Organization / Facility Name
+                </label>
+                <input
+                  id="organization_name"
+                  name="organization_name"
+                  type="text"
+                  value={form.organization_name}
+                  onChange={handleChange}
+                  placeholder="e.g., Horizon Compute Labs"
+                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label htmlFor="provider_type" className="block text-xs font-semibold text-navy-900">
+                  Primary Domain Focus
+                </label>
+                <select
+                  id="provider_type"
+                  name="provider_type"
+                  value={form.provider_type}
+                  onChange={handleChange}
+                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+                >
+                  <option value="event_organizer">Event Organizer</option>
+                  <option value="ai_lab">AI Lab Administrator</option>
+                  <option value="ev_station">EV Charging Station Owner</option>
+                  <option value="research_lab">Research Lab Manager</option>
+                  <option value="parking_facility">Parking Facility Manager</option>
+                  <option value="warehouse_operator">Warehouse Manager</option>
+                  <option value="general">Multi-Domain Provider</option>
+                </select>
+              </div>
+            </div>
+          )}
 
           <div>
             <label htmlFor="password" className="block text-sm font-medium text-navy-900">

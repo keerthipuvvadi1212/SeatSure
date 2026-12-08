@@ -1,0 +1,165 @@
+import { useCallback, useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { Search, MapPin, RefreshCw, Layers } from "lucide-react";
+import { domainService } from "../services/domainService";
+import { resourceService } from "../services/resourceService";
+import { useToast } from "../context/ToastContext";
+import { extractErrorMessage } from "../utils/formatters";
+import ResourceCard from "../components/ResourceCard";
+import LoadingSpinner from "../components/LoadingSpinner";
+import EmptyState from "../components/EmptyState";
+
+export default function ResourcesPage() {
+  const toast = useToast();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [domains, setDomains] = useState([]);
+  const [resources, setResources] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const [selectedDomain, setSelectedDomain] = useState(searchParams.get("domain") || "");
+  const [search, setSearch] = useState(searchParams.get("q") || "");
+  const [locationFilter, setLocationFilter] = useState("");
+
+  useEffect(() => {
+    domainService.list().then(setDomains).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    const paramDomain = searchParams.get("domain") || "";
+    setSelectedDomain(paramDomain);
+  }, [searchParams]);
+
+  const fetchResources = useCallback(
+    async (silent = false) => {
+      if (silent) setRefreshing(true);
+      else setLoading(true);
+
+      try {
+        const params = {};
+        if (selectedDomain) params.domain = selectedDomain;
+        if (search.trim()) params.search = search.trim();
+        if (locationFilter.trim()) params.location = locationFilter.trim();
+
+        const items = await resourceService.list(params);
+        setResources(items);
+      } catch (err) {
+        toast.error(extractErrorMessage(err, "Failed to load resources."));
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [selectedDomain, search, locationFilter, toast]
+  );
+
+  useEffect(() => {
+    const timer = setTimeout(() => fetchResources(false), 180);
+    return () => clearTimeout(timer);
+  }, [fetchResources]);
+
+  const handleDomainSelect = (slug) => {
+    setSelectedDomain(slug);
+    if (slug) setSearchParams({ domain: slug });
+    else setSearchParams({});
+  };
+
+  return (
+    <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+        <div>
+          <h1 className="text-2xl font-bold text-navy-900 sm:text-3xl">Resource Directory</h1>
+          <p className="mt-1 text-sm text-slate-600">
+            Search and filter across events, GPU compute, EV charging, labs, parking, and warehouse docks.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => fetchResources(true)}
+          disabled={refreshing}
+          className="inline-flex items-center gap-2 self-start rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-navy-900 shadow-sm hover:bg-slate-50"
+        >
+          <RefreshCw className={`h-4 w-4 text-brand-600 ${refreshing ? "animate-spin" : ""}`} />
+          Refresh Availability
+        </button>
+      </div>
+
+      {/* Domain Pills */}
+      <div className="mt-6 flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={() => handleDomainSelect("")}
+          className={`rounded-full px-4 py-1.5 text-xs font-semibold transition ${
+            selectedDomain === ""
+              ? "bg-brand-600 text-white shadow-sm"
+              : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
+          }`}
+        >
+          All Domains
+        </button>
+        {domains.map((dom) => (
+          <button
+            key={dom.id}
+            type="button"
+            onClick={() => handleDomainSelect(dom.slug)}
+            className={`rounded-full px-4 py-1.5 text-xs font-semibold transition ${
+              selectedDomain === dom.slug
+                ? "bg-brand-600 text-white shadow-sm"
+                : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
+            }`}
+          >
+            {dom.name} ({dom.active_resource_count})
+          </button>
+        ))}
+      </div>
+
+      {/* Search & Location Filter */}
+      <div className="mt-4 grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:grid-cols-2">
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-slate-400" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search by title, GPU model, equipment, or station..."
+            className="w-full rounded-xl border border-slate-200 py-2.5 pl-10 pr-3.5 text-sm focus:border-brand-600 focus:outline-none"
+          />
+        </div>
+        <div className="relative">
+          <MapPin className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-slate-400" />
+          <input
+            type="text"
+            value={locationFilter}
+            onChange={(e) => setLocationFilter(e.target.value)}
+            placeholder="Filter by city, campus, or facility..."
+            className="w-full rounded-xl border border-slate-200 py-2.5 pl-10 pr-3.5 text-sm focus:border-brand-600 focus:outline-none"
+          />
+        </div>
+      </div>
+
+      <div className="mt-8">
+        {loading ? (
+          <LoadingSpinner label="Loading multi-domain resources..." />
+        ) : resources.length === 0 ? (
+          <EmptyState
+            icon={Layers}
+            title="No resources match your filters"
+            description="Try selecting another domain or clearing your search query."
+            actionLabel="Show All Resources"
+            onAction={() => {
+              handleDomainSelect("");
+              setSearch("");
+              setLocationFilter("");
+            }}
+          />
+        ) : (
+          <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+            {resources.map((res) => (
+              <ResourceCard key={res.id} resource={res} />
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

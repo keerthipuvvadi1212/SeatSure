@@ -33,7 +33,10 @@ export default function LoginPage() {
       if (from) {
         navigate(from, { replace: true });
       } else {
-        navigate(user.role === "organizer" ? "/organizer" : "/dashboard", { replace: true });
+        const canonical = user.canonical_role || user.role;
+        if (canonical === "admin") navigate("/admin", { replace: true });
+        else if (canonical === "provider" || canonical === "organizer") navigate("/provider", { replace: true });
+        else navigate("/dashboard", { replace: true });
       }
     } catch (err) {
       setError(extractErrorMessage(err, "Invalid email or password."));
@@ -51,7 +54,7 @@ export default function LoginPage() {
           </div>
           <div>
             <h1 className="text-xl font-bold text-navy-900">Sign in to SeatSure</h1>
-            <p className="text-xs text-slate-500">Access your holds, tickets, and events</p>
+            <p className="text-xs text-slate-500">Access consumer reservations, provider tools, or admin console</p>
           </div>
         </div>
 

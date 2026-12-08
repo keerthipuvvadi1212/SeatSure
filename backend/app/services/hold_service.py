@@ -8,6 +8,7 @@ from app.models.event import Event
 from app.models.hold import Hold
 from app.models.user import User
 from app.services.expiration_service import expire_stale_holds_for_event, expire_stale_holds_for_event_in_tx
+from app.services.sync_helper import sync_legacy_event_availability
 from app.utils.errors import AppError
 from app.utils.time import utcnow
 from app.utils.validators import parse_positive_int, require_non_empty_string
@@ -53,6 +54,7 @@ def create_hold(user: User, event_id: uuid.UUID, data: dict, ttl_seconds: int = 
             )
 
         event.remaining_seats -= quantity
+        sync_legacy_event_availability(event)
         hold = Hold(
             user_id=user.id,
             event_id=event.id,
@@ -183,6 +185,7 @@ def confirm_hold(user: User, hold_id: uuid.UUID, idempotency_key: str) -> tuple[
             if hold.status == "active":
                 hold.status = "expired"
                 event.remaining_seats += hold.quantity
+                sync_legacy_event_availability(event)
                 db.session.commit()
             else:
                 db.session.rollback()
@@ -266,6 +269,7 @@ def cancel_hold(user: User, hold_id: uuid.UUID) -> dict:
             if hold.status == "active":
                 hold.status = "expired"
                 event.remaining_seats += hold.quantity
+                sync_legacy_event_availability(event)
                 db.session.commit()
             else:
                 db.session.rollback()
@@ -273,6 +277,7 @@ def cancel_hold(user: User, hold_id: uuid.UUID) -> dict:
 
         hold.status = "cancelled"
         event.remaining_seats += hold.quantity
+        sync_legacy_event_availability(event)
         db.session.commit()
         return hold.to_dict()
     except AppError:

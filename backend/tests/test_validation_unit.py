@@ -9,6 +9,7 @@ if str(BACKEND_DIR) not in sys.path:
 
 from app import create_app  # noqa: E402
 from app.models.booking import generate_reference_code  # noqa: E402
+from app.models.user import canonicalize_role  # noqa: E402
 from app.utils.errors import AppError  # noqa: E402
 from app.utils.validators import (  # noqa: E402
     parse_iso_datetime,
@@ -54,14 +55,20 @@ def test_parse_uuid_and_iso_datetime():
 
 
 @pytest.mark.unit
-def test_generate_reference_code_format():
+def test_generate_reference_code_and_role_canonicalization():
     code = generate_reference_code()
     assert code.startswith("SS-")
     assert len(code) == 11
 
+    assert canonicalize_role("user") == "consumer"
+    assert canonicalize_role("consumer") == "consumer"
+    assert canonicalize_role("organizer") == "provider"
+    assert canonicalize_role("provider") == "provider"
+    assert canonicalize_role("admin") == "admin"
+
 
 @pytest.mark.unit
-def test_health_and_unauthenticated_routes_without_db():
+def test_health_and_unauthenticated_multi_domain_routes_without_db():
     os.environ["FLASK_ENV"] = "testing"
     app = create_app("testing")
     client = app.test_client()
@@ -76,6 +83,12 @@ def test_health_and_unauthenticated_routes_without_db():
         ("GET", "/api/holds"),
         ("GET", "/api/bookings/my"),
         ("GET", "/api/organizer/dashboard"),
+        ("POST", "/api/resources"),
+        ("GET", "/api/reservations/holds"),
+        ("GET", "/api/reservations/my"),
+        ("GET", "/api/provider/dashboard"),
+        ("GET", "/api/admin/overview"),
+        ("GET", "/api/admin/reconciliation"),
     ]:
         res = client.open(path, method=method)
         assert res.status_code == 401

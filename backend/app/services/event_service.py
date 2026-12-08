@@ -1,12 +1,17 @@
 import uuid
 from sqlalchemy import delete, func, or_, select
 from app.extensions import db
+from app.middleware.auth import require_approved_provider
 from app.models.booking import Booking
+from app.models.domain import DomainCategory, Resource, ResourceAvailability
+from app.models.domain_details import EventDetail
 from app.models.event import Event
 from app.models.hold import Hold
 from app.models.user import User
 from app.services.expiration_service import expire_stale_holds_for_event_in_tx, sweep_expired_holds
 from app.services.reconcile_service import get_event_inventory_snapshot
+from app.services.seed_service import ensure_base_seed_data
+from app.services.sync_helper import sync_legacy_event_availability
 from app.utils.errors import AppError
 from app.utils.time import utcnow
 from app.utils.validators import parse_iso_datetime, parse_positive_int, require_non_empty_string
@@ -16,6 +21,8 @@ def create_event(organizer: User, data: dict) -> dict:
     if not isinstance(data, dict):
         raise AppError("Invalid JSON request body", status_code=400, code="INVALID_PAYLOAD")
 
+    provider = require_approved_provider(organizer)
+
     name = require_non_empty_string(data.get("name"), "Event name", max_length=200)
     description = require_non_empty_string(data.get("description"), "Description", max_length=5000)
     location = require_non_empty_string(data.get("location"), "Location", max_length=255)
@@ -24,6 +31,8 @@ def create_event(organizer: User, data: dict) -> dict:
         raise AppError("Event date must be in the future", status_code=400, code="INVALID_EVENT_DATE")
 
     capacity = parse_positive_int(data.get("capacity"), "capacity")
+    event_type = str(data.get("event_type", "conference")).strip().lower() or "conference"
+    ticket_category = str(data.get("ticket_category", "General")).strip()[:60] or "General"
 
     event = Event(
         organizer_id=organizer.id,
@@ -35,6 +44,41 @@ def create_event(organizer: User, data: dict) -> dict:
         remaining_seats=capacity,
     )
     db.session.add(event)
+    db.session.flush()
+
+    ensure_base_seed_data()
+    ev_domain = db.session.execute(
+        select(DomainCategory).where(DomainCategory.slug == "event_booking")
+    ).scalar_one_or_none()
+    if ev_domain is not None:
+        mirrored_res = Resource(
+            provider_id=provider.id,
+            domain_id=ev_domain.id,
+            title=name,
+            description=description,
+            location=location,
+            allocation_strategy="quantity",
+            status="active",
+            legacy_event_id=event.id,
+        )
+        db.session.add(mirrored_res)
+        db.session.flush()
+        db.session.add(
+            EventDetail(
+                resource_id=mirrored_res.id,
+                event_type=event_type,
+                ticket_category=ticket_category,
+                event_date=event_date,
+            )
+        )
+        db.session.add(
+            ResourceAvailability(
+                resource_id=mirrored_res.id,
+                total_capacity=capacity,
+                remaining_capacity=capacity,
+            )
+        )
+
     try:
         db.session.commit()
     except Exception:
@@ -145,6 +189,7 @@ def update_event(organizer: User, event_id: uuid.UUID, data: dict) -> dict:
             event.capacity = new_capacity
             event.remaining_seats = new_capacity - allocated_seats
 
+        sync_legacy_event_availability(event)
         db.session.commit()
         return event.to_dict()
     except Exception:

@@ -1,159 +1,92 @@
-# SeatSure – Concurrent Event Booking & Reservation System
+# SeatSure – Universal Multi-Domain Resource Reservation & Allocation Platform
 
-SeatSure is a production-style, database-driven event ticketing and reservation platform built to handle concurrent seat demand safely without overselling, duplicate bookings, or stale inventory.
-
----
-
-## Key Features
-
-### Attendee Experience
-- **Account Registration & JWT Login** (`user` and `organizer` roles)
-- **Live Event Discovery** with search, venue filtering, availability filters, and automatic inventory refresh
-- **Atomic Timed Seat Holds** (default 120-second TTL) with a live per-second countdown timer
-- **Idempotent Confirmation** preventing duplicate bookings on network retries or concurrent clicks
-- **Self-Service Cancellations** for both active holds and confirmed bookings, returning seats once
-- **Booking History & Reference Codes** (`SS-XXXXXXXX`) grouped by active holds, confirmed, cancelled, and expired
-
-### Organizer Experience
-- **Event Publishing & Editing** with capacity protection (prevents shrinking capacity below already held/booked seats)
-- **Organizer Analytics Dashboard** showing total capacity, available seats, active holds, and confirmed orders
-- **Live Inventory Reconciliation Indicator** verifying `remaining_seats == capacity - active_holds - confirmed_bookings`
+SeatSure is a production-style, database-driven reservation platform supporting **six specialized resource domains** powered by one shared, concurrency-safe PostgreSQL reservation engine—preserving 100% of the original Event Booking platform and its five core guarantees (**G1–G5**).
 
 ---
 
-## Technology Stack
+## Six Domain Modules & Allocation Strategies
 
-- **Frontend**: React 18, Vite, JavaScript (JSX), Tailwind CSS, React Router v6, Axios, Lucide React, Vitest + React Testing Library
-- **Backend**: Python 3, Flask 3, Flask-JWT-Extended, Flask-SQLAlchemy, Flask-Migrate (Alembic), Flask-CORS, Flask-Limiter, Werkzeug, Gunicorn
-- **Database**: PostgreSQL (UTC `TIMESTAMP WITH TIME ZONE`, `UUID` primary keys, `CHECK` and `UNIQUE` constraints)
-- **Testing**: Pytest (unit, API, concurrency, expiration, idempotency, authorization, reconciliation) + Vitest
-
----
-
-## Architecture & Guarantees (G1–G5)
-
-1. **G1 – Zero Overselling**: Seat holds acquire a PostgreSQL `SELECT ... FOR UPDATE` row lock on the `events` row inside an ACID transaction, lazily expire stale holds, verify `remaining_seats >= quantity`, decrement `remaining_seats`, and insert the `holds` row atomically. Database `CHECK` constraints enforce `remaining_seats >= 0` and `remaining_seats <= capacity`.
-2. **G2 – Automatic Hold Expiration**: Each hold expires after `HOLD_TTL_SECONDS` (default `120s`). Both a background daemon sweeper and lazy in-transaction expiration restore seats exactly once by locking `Event` first, then `Hold` (`FOR UPDATE`).
-3. **G3 – Idempotent Confirmation**: `bookings` enforces `UNIQUE (user_id, idempotency_key)` and `UNIQUE (hold_id)`. Confirming the same hold with the same `Idempotency-Key` returns the original booking (`200 OK`); reusing a key across different holds returns `409 Conflict`.
-4. **G4 – Server-Side Authorization**: Authenticated identity (`user_id`, `role`) is extracted strictly from the validated JWT (`get_jwt_identity()`). Ownership and role checks execute server-side on every protected endpoint (`401`/`403`).
-5. **G5 – Inventory Reconciliation**: Every hold, confirmation, expiration, and cancellation preserves:
-   ```text
-   available_seats = capacity - active_holds - confirmed_bookings
-   ```
-
-### Deadlock Prevention
-Every inventory-mutating transaction locks rows in strict global order: **`events` → `holds` / `bookings`**. This eliminates circular lock waits between concurrent holds, confirmations, cancellations, and expiration sweeps.
+| Domain | Slug | Allocation Strategy | Key Domain Attributes |
+| --- | --- | --- | --- |
+| **Event Booking** | `event_booking` | Quantity-based pool | Event type (`conference`, `workshop`, `college_fest`, `hackathon`, `seminar`, `concert`), ticket category, venue, date, seat capacity |
+| **AI & GPU Compute** | `ai_gpu_compute` | Multi-metric compute pool | GPU model & count, VRAM, CPU cores, RAM, storage, compute duration, job priority |
+| **EV Charging** | `ev_charging` | Unique port + time-slot | Station name, connector type (`CCS2`, `CHAdeMO`, `Type2`, `NACS`), port IDs, power capacity (kW), charging duration |
+| **Research & Lab Equipment** | `lab_equipment` | Unique instrument + time-slot | Laboratory name, equipment IDs, equipment category, supervisor, max usage duration |
+| **Smart Parking** | `smart_parking` | Unique slot + time window | Facility name, parking zone, slot IDs, vehicle type, EV compatibility, entry/exit times |
+| **Warehouse & Logistics** | `warehouse_logistics` | Hybrid dock window + capacity | Warehouse name, dock IDs, truck ID, cargo type, arrival time, loading/unloading durations, dock capacity |
 
 ---
 
-## Database Schema
+## Roles & Access Control
 
-- **`users`**: `id` (UUID PK), `full_name`, `email` (UNIQUE), `password_hash`, `role` (`user | organizer`), `created_at`
-- **`events`**: `id` (UUID PK), `organizer_id` (FK → `users.id`), `name`, `description`, `location`, `event_date`, `capacity` (`> 0`), `remaining_seats` (`0..capacity`), `created_at`
-- **`holds`**: `id` (UUID PK), `user_id` (FK), `event_id` (FK), `quantity` (`> 0`), `status` (`active | confirmed | cancelled | expired`), `expires_at`, `created_at`
-- **`bookings`**: `id` (UUID PK), `reference_code` (UNIQUE `SS-XXXXXXXX`), `user_id` (FK), `event_id` (FK), `hold_id` (FK, UNIQUE), `quantity` (`> 0`), `idempotency_key`, `status` (`confirmed | cancelled`), `created_at`, `UNIQUE (user_id, idempotency_key)`
-
----
-
-## REST API Documentation
-
-### Health
-- `GET /api/health` — Service health status
-
-### Authentication
-- `POST /api/auth/register` — Register `user` or `organizer` (`201`)
-- `POST /api/auth/login` — Authenticate and receive JWT (`200`)
-- `GET /api/auth/me` — Fetch authenticated user profile (`200`)
-
-### Events & Availability
-- `POST /api/events` — Create event (`organizer` only, `201`)
-- `GET /api/events` — Browse/filter events (`search`, `location`, `availability`, `upcoming`)
-- `GET /api/events/:id` — Event details + live inventory breakdown
-- `PUT /api/events/:id` — Update own event (`organizer` owner only)
-- `DELETE /api/events/:id` — Delete own event (blocked if active holds or bookings exist)
-- `GET /api/events/:id/availability` — Live inventory & G5 reconciliation snapshot
-
-### Holds
-- `POST /api/events/:id/holds` — Atomically hold `quantity` seats (`201`)
-- `GET /api/holds` — List current user's holds (optional `?status=`)
-- `GET /api/holds/:id` — Fetch single hold owned by current user
-- `POST /api/holds/:id/confirm` — Idempotently confirm hold into booking (`Idempotency-Key` header or body)
-- `POST /api/holds/:id/cancel` — Cancel active hold and restore seats
-
-### Bookings
-- `GET /api/bookings/my` — List current user's bookings (optional `?status=`)
-- `GET /api/bookings/:id` — Fetch single booking owned by current user
-- `POST /api/bookings/:id/cancel` — Cancel confirmed booking and restore seats
-
-### Organizer Console
-- `GET /api/organizer/dashboard` — Aggregated metrics + per-event inventory stats (`organizer` only)
-- `GET /api/organizer/events` — Organizer's events with reconciliation status (`organizer` only)
+- **Consumer** *(maps legacy `user`)*: Browse domains & resources, inspect live availability, create timed holds, confirm idempotently, cancel reservations, view history.
+- **Provider** *(maps legacy `organizer`)*: Publish resources across any of the 6 domains, manage units/capacity/maintenance state, view incoming reservations and reconciliation status.
+- **Admin**: Manage users (activate/suspend/assign roles), approve or suspend providers, enable/disable domains & configure per-domain hold TTLs, monitor platform resources/reservations, inspect audit logs, and run global inventory reconciliation.
 
 ---
 
-## Local Setup & Installation
+## Original Five Guarantees (G1–G5) Preserved Across All Domains
 
-### 1. Prerequisites
-- Python 3.11+
-- Node.js 20+
-- PostgreSQL 15+
+1. **G1 – Zero Overselling**: Every reservation hold acquires PostgreSQL `SELECT ... FOR UPDATE` locks in strict order (`Resource` → `Availability` / `Compute` / `ResourceUnit` → `ResourceHold`/`ResourceAllocation`). Database `CHECK` constraints enforce `remaining >= 0` across seats, compute metrics, and dock capacities.
+2. **G2 – Automatic Hold Expiration**: Default 120s hold TTL (configurable per domain by Admin). Enforced via both lazy in-transaction expiration and a background daemon sweeper across legacy `holds` and multi-domain `resource_holds`.
+3. **G3 – Database-Enforced Idempotency**: `bookings`, `reservations`, and `idempotency_records` enforce uniqueness on `(user_id, idempotency_key)` and `(hold_id)`. Retries return the original reservation; reusing a key for a different hold returns `409 Conflict`.
+4. **G4 – Server-Side Authorization**: Identity and roles come exclusively from validated JWTs (`get_jwt_identity()`), with server-side ownership, provider approval, and admin checks (`401`/`403`).
+5. **G5 – Inventory Reconciliation**: Verified across quantity counters, 5-metric compute pools, and zero-overlap unit time-slots.
 
-Create local databases:
-```sql
-CREATE DATABASE seatsure;
-CREATE DATABASE seatsure_test;
+---
+
+## Key API Endpoints
+
+### Legacy Event APIs (Preserved)
+- `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`
+- `POST /api/events`, `GET /api/events`, `GET /api/events/:id`, `PUT /api/events/:id`, `DELETE /api/events/:id`, `GET /api/events/:id/availability`
+- `POST /api/events/:id/holds`, `GET /api/holds`, `GET /api/holds/:id`, `POST /api/holds/:id/confirm`, `POST /api/holds/:id/cancel`
+- `GET /api/bookings/my`, `GET /api/bookings/:id`, `POST /api/bookings/:id/cancel`
+- `GET /api/organizer/dashboard`, `GET /api/organizer/events`
+
+### Multi-Domain, Provider & Admin APIs
+- **Domains**: `GET /api/domains`, `GET /api/domains/:slug`
+- **Resources**: `GET /api/resources`, `POST /api/resources`, `GET /api/resources/:id`, `PUT /api/resources/:id`, `DELETE /api/resources/:id`, `GET /api/resources/:id/availability`, `POST /api/resources/:id/holds`
+- **Reservations**: `GET /api/reservations/holds`, `GET /api/reservations/holds/:id`, `POST /api/reservations/holds/:id/confirm`, `POST /api/reservations/holds/:id/cancel`, `GET /api/reservations/my`, `GET /api/reservations/:id`, `POST /api/reservations/:id/cancel`
+- **Provider Console**: `GET /api/provider/dashboard`, `GET /api/provider/resources`, `GET /api/provider/reservations`
+- **Admin Governance**: `GET /api/admin/overview`, `GET/PATCH /api/admin/users`, `GET /api/admin/providers`, `PATCH /api/admin/providers/:id/status`, `GET/PATCH /api/admin/domains`, `GET /api/admin/resources`, `GET /api/admin/reservations`, `GET /api/admin/audit-logs`, `GET /api/admin/reconciliation`
+
+---
+
+## Local Installation & Running (Windows PowerShell)
+
+### 1. Start PostgreSQL 17
+```powershell
+& "$env:LOCALAPPDATA\pgsql17\pgsql\bin\pg_ctl.exe" -D "$env:LOCALAPPDATA\pgsql17\data" -l "$env:LOCALAPPDATA\pgsql17\pg.log" -o "-p 5432" start
 ```
 
-### 2. Backend Setup
-```bash
+### 2. Migrate, Seed & Start Backend (`http://localhost:5000`)
+```powershell
 cd backend
-python -m venv .venv
-# Windows: .venv\Scripts\activate
-# macOS/Linux: source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env
+.\.venv\Scripts\flask.exe --app run.py db upgrade
+.\.venv\Scripts\flask.exe --app run.py seed --admin-email admin@seatsure.local --admin-password AdminPass123!
+.\.venv\Scripts\python.exe run.py
 ```
 
-Edit `backend/.env` with your PostgreSQL credentials and strong secrets (`SECRET_KEY`, `JWT_SECRET_KEY`).
-
-Run database migrations:
-```bash
-flask --app run.py db upgrade
-```
-
-Start the Flask API:
-```bash
-python run.py
-```
-
-### 3. Frontend Setup
-```bash
+### 3. Start Frontend (`http://localhost:5173`)
+```powershell
 cd frontend
-npm install
-cp .env.example .env
 npm run dev
 ```
-Open `http://localhost:5173`.
 
 ---
 
-## Running Tests
+## Running Automated Tests
 
-### Backend Tests (Pytest)
-Unit tests (no database required):
-```bash
+### Backend Pytest Suite (PostgreSQL Required)
+```powershell
 cd backend
-pytest -m unit -v
+.\.venv\Scripts\pytest.exe -v
 ```
+*(Offline unit tests only: `.\.venv\Scripts\pytest.exe -m unit -v`)*
 
-Full integration, concurrency (50 simultaneous threads), expiration, idempotency, authorization, and reconciliation suite (requires PostgreSQL at `TEST_DATABASE_URL`):
-```bash
-cd backend
-pytest -v
-```
-
-### Frontend Tests (Vitest) & Build
-```bash
+### Frontend Vitest & Build
+```powershell
 cd frontend
 npm test
 npm run build
@@ -162,23 +95,5 @@ npm run build
 ---
 
 ## Deployment
-
-### PostgreSQL + Backend (Render)
-This repository includes a `render.yaml` Blueprint:
-1. Push the repository to GitHub (keep private if required by challenge rules).
-2. In Render, create a new **Blueprint** pointing to your repo (or create a PostgreSQL database + Web Service with `rootDir: backend`).
-3. Build command: `pip install -r requirements.txt && flask --app run.py db upgrade`
-4. Start command: `gunicorn --bind 0.0.0.0:$PORT --workers 2 --threads 8 --timeout 60 run:app`
-5. Set `CORS_ORIGINS` to your deployed Vercel frontend URL.
-
-### Frontend (Vercel)
-1. Import the repository in Vercel with **Root Directory** set to `frontend`.
-2. Framework preset: **Vite** (`npm run build`, output `dist`).
-3. Set environment variable `VITE_API_BASE_URL` to `https://<your-render-service>.onrender.com/api`.
-4. `frontend/vercel.json` handles client-side React Router rewrites.
-
----
-
-## Known Limitations
-- Rate limiting (`Flask-Limiter`) defaults to `memory://` storage; for multi-instance horizontal scaling across separate containers, set `RATELIMIT_STORAGE_URI` to a managed Redis URL.
-- Live availability on the frontend refreshes via periodic polling (15s) and explicit refresh actions rather than WebSockets.
+- **Render Blueprint**: [render.yaml](file:///c:/Users/coder/OneDrive/Desktop/Seat%20Sure/render.yaml) configures Render PostgreSQL + Gunicorn (`flask --app run.py db upgrade && flask --app run.py seed` can be run in build/release).
+- **Vercel Frontend**: Set root directory to `frontend`, set `VITE_API_BASE_URL` to your Render API URL (`https://<service>.onrender.com/api`), and [vercel.json](file:///c:/Users/coder/OneDrive/Desktop/Seat%20Sure/frontend/vercel.json) handles SPA routing.

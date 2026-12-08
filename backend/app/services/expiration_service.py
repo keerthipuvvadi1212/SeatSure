@@ -4,6 +4,7 @@ from sqlalchemy import select
 from app.extensions import db
 from app.models.event import Event
 from app.models.hold import Hold
+from app.services.sync_helper import sync_legacy_event_availability
 from app.utils.time import utcnow
 
 
@@ -37,6 +38,7 @@ def expire_stale_holds_for_event_in_tx(event: Event, now: datetime | None = None
 
     if freed_seats > 0:
         event.remaining_seats += freed_seats
+        sync_legacy_event_availability(event)
 
     return freed_seats
 
