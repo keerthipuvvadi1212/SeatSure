@@ -83,3 +83,23 @@ This file documents the iterative engineering workflow, prompts, AI outputs, ide
   - Updated `clean_database` in `conftest.py` to lazily resolve `app` via `request.getfixturevalue("app")` only for non-unit tests, then executed `pytest -m unit -v` (5/5 passed).
   - Verified Alembic PostgreSQL DDL output via `flask --app run.py db upgrade --sql` and frontend tests/build.
 - **Related Git commit**: `d0c8a52` (`feat(frontend,docs): add React UI, Vitest suite, Render/Vercel configs, and documentation`)
+
+---
+
+## Entry 6 – Multi-Domain Platform Transformation & Bug Fixes Verified on PostgreSQL 17
+- **Date**: 2026-12-08
+- **Prompt given to AI**:
+  > Transform SeatSure into a Universal Multi-Domain Resource Reservation Platform (Admin, Provider, Consumer roles; 6 domain modules; quantity, compute, unique time-slot, and hybrid dock allocation strategies; shared reservation engine; updated UI and Pytest/Vitest tests) while preserving all original Snovasys Event Booking requirements.
+- **What AI generated**:
+  - Extended `backend/app/models/` (`Role`, `UserRole`, `Provider`, `DomainCategory`, `Resource`, `ResourceAvailability`, `ResourceUnit`, `TimeSlot`, 6 domain detail tables, `ResourceHold`, `Reservation`, `IdempotencyRecord`, `ResourceAllocation`, `AuditLog`) and created safe migration `0002_multi_domain_platform.py`.
+  - Built `reservation_engine/` (`hold_engine.py`, `confirmation_engine.py`, `cancellation_engine.py`, `expiration_engine.py`, `reconciliation_engine.py`, `query_service.py`), `resource_service.py`, `domain_service.py`, `admin_service.py`, and routes for `/api/domains`, `/api/resources`, `/api/reservations`, `/api/provider`, and `/api/admin`.
+  - Built React pages (`DomainDiscoveryPage`, `ResourcesPage`, `ResourceDetailsPage`, `ProviderDashboardPage`, `AddResourcePage`, `AdminDashboardPage`) and updated consumer/auth/landing pages.
+- **What was incorrect or incomplete**:
+  - Live Pytest execution against PostgreSQL 17 revealed two real bugs:
+    1. `tests/conftest.py` held a session-scoped `app_context()` open across `yield application`, preventing Flask's `teardown_appcontext` from closing read transactions between tests and causing PostgreSQL `TRUNCATE` to block on an `idle in transaction` connection.
+    2. `ResourceAllocation` check constraint `ck_res_alloc_type_valid` allowed `'timeslot'` instead of `'unique_timeslot'` (the `allocation_strategy` value stored by EV charging, lab equipment, and smart parking), causing `IntegrityError` (`409 CONFLICT`) on hold creation.
+- **What I personally changed or verified**:
+  - Fixed `conftest.py` to exit setup/teardown `app_context()` cleanly and reset test schema via `db.drop_all()`/`db.create_all()`.
+  - Fixed `ck_res_alloc_type_valid` in both `app/models/reservation.py` and `migrations/versions/0002_multi_domain_platform.py` and re-applied migrations cleanly.
+  - Verified all **21/21 Pytest tests** passing against real PostgreSQL 17, **6/6 Vitest tests** passing, Vite production build passing, and live backend + frontend + Vite proxy communication.
+- **Related Git commit**: `1640655` (`feat(platform): transform SeatSure into multi-domain reservation platform with 6 domains, RBAC, and verified PostgreSQL tests`)
