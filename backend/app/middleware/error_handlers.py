@@ -1,5 +1,5 @@
 from flask import Flask
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from werkzeug.exceptions import HTTPException
 from app.utils.errors import AppError
 from app.utils.responses import error_response
@@ -16,6 +16,15 @@ def register_error_handlers(app: Flask) -> None:
             "Database constraint violation occurred",
             status_code=409,
             code="CONFLICT",
+        )
+
+    @app.errorhandler(OperationalError)
+    def handle_operational_error(err: OperationalError):
+        app.logger.error("PostgreSQL operational error: %s", err)
+        return error_response(
+            "Database connection failed. Ensure PostgreSQL is running on port 5432.",
+            status_code=503,
+            code="DATABASE_UNAVAILABLE",
         )
 
     @app.errorhandler(HTTPException)
