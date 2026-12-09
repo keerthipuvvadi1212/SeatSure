@@ -5,12 +5,12 @@ export const resourceService = {
     const res = await api.get("/resources", { params });
     return res.data.data.resources;
   },
-  async getById(resourceId) {
-    const res = await api.get(`/resources/${resourceId}`);
+  async getById(resourceId, params = {}) {
+    const res = await api.get(`/resources/${resourceId}`, { params });
     return res.data.data.resource;
   },
-  async getAvailability(resourceId) {
-    const res = await api.get(`/resources/${resourceId}/availability`);
+  async getAvailability(resourceId, params = {}) {
+    const res = await api.get(`/resources/${resourceId}/availability`, { params });
     return res.data.data.availability;
   },
   async create(payload) {

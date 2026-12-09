@@ -110,8 +110,9 @@ export default function ParkingLayoutSelector({
         {filteredUnits.length > 0 ? (
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
             {filteredUnits.map((u) => {
-              const isSelected = unitId === u.id;
-              const isAvailable = u.status === "available";
+              const effStatus = u.availability_status || u.status;
+              const isAvailable = effStatus === "available";
+              const isSelected = unitId === u.id && isAvailable;
               return (
                 <button
                   key={u.id}
@@ -123,6 +124,8 @@ export default function ParkingLayoutSelector({
                       ? "border-indigo-400 bg-indigo-600 text-white shadow-md"
                       : isAvailable
                       ? "border-slate-600 bg-slate-800/80 text-slate-100 hover:border-emerald-400 hover:bg-slate-800"
+                      : effStatus === "reserved"
+                      ? "border-rose-500/60 bg-rose-950/60 text-rose-200 cursor-not-allowed"
                       : "border-slate-700 bg-slate-800/40 text-slate-500 cursor-not-allowed"
                   }`}
                 >
@@ -131,6 +134,9 @@ export default function ParkingLayoutSelector({
                     <Car className="h-3.5 w-3.5 opacity-80" />
                   </div>
                   <div className="mt-2 flex flex-wrap gap-1 text-[10px]">
+                    <span className={`rounded px-1.5 py-0.5 uppercase font-bold ${isAvailable ? "bg-emerald-500/20 text-emerald-300" : "bg-rose-500/20 text-rose-200"}`}>
+                      {effStatus}
+                    </span>
                     {u.metadata_json?.ev_compatible && (
                       <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-emerald-300">
                         EV

@@ -81,8 +81,14 @@ def _select_and_lock_non_overlapping_unit(
         if _find_unit_overlap(candidate.id, slot_start, slot_end) is None:
             return candidate
 
+    unit_ref = active_candidates[0].unit_code if unit_id is not None or unit_code else None
+    msg = (
+        f"{unit_ref} is already reserved for the selected time window"
+        if unit_ref
+        else "Requested time slot overlaps with an existing hold or reservation"
+    )
     raise AppError(
-        "Requested time slot overlaps with an existing hold or reservation",
+        msg,
         status_code=409,
         code="TIME_SLOT_CONFLICT",
     )

@@ -2,7 +2,7 @@ from flask import Blueprint, request
 from app.middleware.auth import require_auth, require_role
 from app.models.user import User
 from app.services.reservation_engine.hold_engine import create_resource_hold
-from app.services.reservation_engine.reconciliation_engine import reconcile_resource
+from app.services.reservation_engine.reconciliation_engine import get_resource_time_window_availability
 from app.services.resource_service import (
     create_resource,
     delete_resource,
@@ -39,7 +39,7 @@ def create_resource_route(current_user: User):
 @resources_bp.get("/<string:resource_id>")
 def get_resource_route(resource_id: str):
     parsed_id = parse_uuid(resource_id, "resource ID")
-    resource = get_resource_detail(parsed_id)
+    resource = get_resource_detail(parsed_id, params=request.args)
     return success_response({"resource": resource}, message="Resource details fetched successfully")
 
 
@@ -63,7 +63,7 @@ def delete_resource_route(resource_id: str, current_user: User):
 @resources_bp.get("/<string:resource_id>/availability")
 def get_resource_availability_route(resource_id: str):
     parsed_id = parse_uuid(resource_id, "resource ID")
-    snapshot = reconcile_resource(parsed_id, expire_first=True)
+    snapshot = get_resource_time_window_availability(parsed_id, params=request.args, expire_first=True)
     return success_response({"availability": snapshot}, message="Resource availability fetched successfully")
 
 

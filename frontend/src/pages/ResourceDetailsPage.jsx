@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   AlertTriangle,
@@ -88,6 +88,84 @@ export default function ResourceDetailsPage() {
   const [groupEmails, setGroupEmails] = useState("");
   const [creatingGroup, setCreatingGroup] = useState(false);
 
+  const [slotAvailability, setSlotAvailability] = useState(null);
+  const [availLoading, setAvailLoading] = useState(false);
+  const [slotConflictBanner, setSlotConflictBanner] = useState("");
+  const unitIdRef = useRef("");
+
+  useEffect(() => {
+    unitIdRef.current = unitId;
+  }, [unitId]);
+
+  const buildTimeQueryParams = useCallback(
+    (slug) => {
+      if (!slotStart) return {};
+      const startDt = new Date(slotStart);
+      if (Number.isNaN(startDt.getTime())) return {};
+      if (slug === "ev_charging" || slug === "lab_equipment") {
+        return {
+          slot_start: startDt.toISOString(),
+          duration_minutes: Number(durationMins) || 60,
+        };
+      }
+      if (slug === "smart_parking") {
+        const endDt = slotEnd ? new Date(slotEnd) : null;
+        return {
+          entry_time: startDt.toISOString(),
+          ...(endDt && !Number.isNaN(endDt.getTime()) ? { exit_time: endDt.toISOString() } : {}),
+        };
+      }
+      if (slug === "warehouse_logistics") {
+        return {
+          arrival_time: startDt.toISOString(),
+          duration_minutes: (Number(loadingMins) || 45) + (Number(unloadingMins) || 45),
+        };
+      }
+      return {};
+    },
+    [slotStart, slotEnd, durationMins, loadingMins, unloadingMins]
+  );
+
+  const syncSlotAvailability = useCallback(
+    async (slug) => {
+      if (!slug || !["ev_charging", "lab_equipment", "smart_parking", "warehouse_logistics"].includes(slug)) {
+        return null;
+      }
+      const params = buildTimeQueryParams(slug);
+      setAvailLoading(true);
+      try {
+        const snap = await resourceService.getAvailability(id, params);
+        setSlotAvailability(snap);
+
+        const unitsList = snap?.units || [];
+        const currentSelected = unitIdRef.current;
+        if (currentSelected) {
+          const match = unitsList.find((u) => u.id === currentSelected);
+          if (match && !match.is_available) {
+            setUnitId("");
+            setSlotConflictBanner(
+              `${match.unit_code} is RESERVED for this time window. Choose another available port/slot or adjust your time.`
+            );
+          } else if (match && match.is_available) {
+            setSlotConflictBanner("");
+          }
+        } else {
+          const firstAvail = unitsList.find((u) => u.is_available);
+          if (firstAvail) {
+            setUnitId(firstAvail.id);
+            setSlotConflictBanner("");
+          }
+        }
+        return snap;
+      } catch {
+        return null;
+      } finally {
+        setAvailLoading(false);
+      }
+    },
+    [id, buildTimeQueryParams]
+  );
+
   const loadResource = useCallback(async () => {
     setLoading(true);
     try {
@@ -113,10 +191,6 @@ export default function ResourceDetailsPage() {
       if (detail.details?.default_unloading_minutes) {
         setUnloadingMins(detail.details.default_unloading_minutes);
       }
-      if (detail.units?.length && !unitId) {
-        const firstAvail = detail.units.find((u) => u.status === "available");
-        if (firstAvail) setUnitId(firstAvail.id);
-      }
 
       if (isAuthenticated) {
         const holds = await reservationService.listHolds("active");
@@ -133,11 +207,32 @@ export default function ResourceDetailsPage() {
     } finally {
       setLoading(false);
     }
-  }, [id, isAuthenticated, toast, unitId]);
+  }, [id, isAuthenticated, toast]);
 
   useEffect(() => {
     loadResource();
   }, [loadResource]);
+
+  // Real-time availability sync when date, time, duration, or station changes
+  useEffect(() => {
+    if (!resource?.domain_slug) return undefined;
+    const timer = setTimeout(() => {
+      syncSlotAvailability(resource.domain_slug);
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [resource?.domain_slug, syncSlotAvailability]);
+
+  // Periodic background polling (every 5s) so concurrent bookings by other users show promptly
+  useEffect(() => {
+    const slug = resource?.domain_slug;
+    if (!slug || !["ev_charging", "lab_equipment", "smart_parking", "warehouse_logistics"].includes(slug)) {
+      return undefined;
+    }
+    const interval = setInterval(() => {
+      syncSlotAvailability(slug);
+    }, 5000);
+    return () => clearInterval(interval);
+  }, [resource?.domain_slug, syncSlotAvailability]);
 
   const buildDomainPayload = () => {
     const slug = resource.domain_slug;
@@ -199,11 +294,13 @@ export default function ResourceDetailsPage() {
       const hold = await resourceService.hold(id, payload);
       setActiveHold(hold);
       setSelectedSeats([]);
+      setSlotConflictBanner("");
       setHoldIdemKey(generateIdempotencyKey());
       toast.success(`Hold created! Confirm within ${resource.default_hold_ttl_seconds || 120}s.`);
-      await loadResource();
+      await Promise.all([loadResource(), syncSlotAvailability(resource.domain_slug)]);
     } catch (err) {
       toast.error(extractErrorMessage(err, "Unable to create hold."));
+      await syncSlotAvailability(resource?.domain_slug);
     } finally {
       setSubmitting(false);
     }
@@ -234,7 +331,7 @@ export default function ResourceDetailsPage() {
       setActiveHold(null);
       setHoldIdemKey("");
       toast.info("Hold cancelled and inventory restored.");
-      await loadResource();
+      await Promise.all([loadResource(), syncSlotAvailability(resource?.domain_slug)]);
     } catch (err) {
       toast.error(extractErrorMessage(err, "Unable to cancel hold."));
     } finally {
@@ -311,6 +408,18 @@ export default function ResourceDetailsPage() {
   const d = resource.details || {};
   const isMaintenance = resource.status === "maintenance";
   const remainingCap = resource.availability?.remaining_capacity ?? 0;
+  const liveUnits = slotAvailability?.units || resource.units || [];
+  const isTimeSlotDomain = [
+    "ev_charging",
+    "lab_equipment",
+    "smart_parking",
+    "warehouse_logistics",
+  ].includes(resource.domain_slug);
+  const availableUnitsCount = liveUnits.filter((u) =>
+    u.availability_status ? u.availability_status === "available" : u.status === "available"
+  ).length;
+  const noUnitsAvailableForSlot =
+    isTimeSlotDomain && liveUnits.length > 0 && availableUnitsCount === 0;
 
   return (
     <PageTransition className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
@@ -334,10 +443,13 @@ export default function ResourceDetailsPage() {
           </button>
           <button
             type="button"
-            onClick={loadResource}
+            onClick={() => {
+              loadResource();
+              syncSlotAvailability(resource.domain_slug);
+            }}
             className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-navy-900 hover:bg-slate-50"
           >
-            <RefreshCw className="h-3.5 w-3.5 text-indigo-600" />
+            <RefreshCw className={`h-3.5 w-3.5 text-indigo-600 ${availLoading ? "animate-spin" : ""}`} />
             Sync Inventory
           </button>
         </div>
@@ -439,13 +551,19 @@ export default function ResourceDetailsPage() {
             {resource.domain_slug === "ev_charging" && (
               <EvStationSelector
                 details={d}
-                units={resource.units || []}
+                units={liveUnits}
                 unitId={unitId}
-                setUnitId={setUnitId}
+                setUnitId={(nextId) => {
+                  setUnitId(nextId);
+                  setSlotConflictBanner("");
+                }}
                 slotStart={slotStart}
                 setSlotStart={setSlotStart}
                 durationMins={durationMins}
                 setDurationMins={setDurationMins}
+                loadingAvailability={availLoading}
+                lastSyncedAt={slotAvailability?.checked_at}
+                onRefreshAvailability={() => syncSlotAvailability(resource.domain_slug)}
                 disabled={isMaintenance || submitting}
               />
             )}
@@ -454,9 +572,12 @@ export default function ResourceDetailsPage() {
               <LabEquipmentSelector
                 resource={resource}
                 details={d}
-                units={resource.units || []}
+                units={liveUnits}
                 unitId={unitId}
-                setUnitId={setUnitId}
+                setUnitId={(nextId) => {
+                  setUnitId(nextId);
+                  setSlotConflictBanner("");
+                }}
                 slotStart={slotStart}
                 setSlotStart={setSlotStart}
                 durationMins={durationMins}
@@ -468,9 +589,12 @@ export default function ResourceDetailsPage() {
             {resource.domain_slug === "smart_parking" && (
               <ParkingLayoutSelector
                 details={d}
-                units={resource.units || []}
+                units={liveUnits}
                 unitId={unitId}
-                setUnitId={setUnitId}
+                setUnitId={(nextId) => {
+                  setUnitId(nextId);
+                  setSlotConflictBanner("");
+                }}
                 slotStart={slotStart}
                 setSlotStart={setSlotStart}
                 slotEnd={slotEnd}
@@ -486,9 +610,12 @@ export default function ResourceDetailsPage() {
             {resource.domain_slug === "warehouse_logistics" && (
               <WarehouseDockSelector
                 details={d}
-                units={resource.units || []}
+                units={liveUnits}
                 unitId={unitId}
-                setUnitId={setUnitId}
+                setUnitId={(nextId) => {
+                  setUnitId(nextId);
+                  setSlotConflictBanner("");
+                }}
                 slotStart={slotStart}
                 setSlotStart={setSlotStart}
                 truckId={truckId}
@@ -592,13 +719,21 @@ export default function ResourceDetailsPage() {
                   </div>
                 )}
 
+                {slotConflictBanner && (
+                  <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs font-medium text-rose-800">
+                    {slotConflictBanner}
+                  </div>
+                )}
+
                 <button
                   type="submit"
-                  disabled={submitting || isMaintenance}
+                  disabled={submitting || isMaintenance || noUnitsAvailableForSlot}
                   className="w-full rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 py-3 text-sm font-semibold text-white shadow-md hover:from-indigo-700 hover:to-violet-700 disabled:opacity-60 transition"
                 >
                   {isMaintenance
                     ? "Under Maintenance"
+                    : noUnitsAvailableForSlot
+                    ? "All Ports / Slots Reserved for Window"
                     : submitting
                     ? "Locking Resource..."
                     : isAuthenticated

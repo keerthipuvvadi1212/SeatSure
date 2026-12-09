@@ -6,6 +6,7 @@ import ResourceCard from "../components/ResourceCard";
 import NotFoundPage from "../pages/NotFoundPage";
 import EventSeatMap from "../components/selectors/EventSeatMap";
 import ComputeClusterSelector from "../components/selectors/ComputeClusterSelector";
+import EvStationSelector from "../components/selectors/EvStationSelector";
 import { formatCountdown } from "../utils/formatters";
 import { getDomainMeta } from "../utils/domainMeta";
 
@@ -179,5 +180,34 @@ describe("Interactive Domain Selectors", () => {
     );
     expect(screen.getByText(/NVIDIA H100/i)).toBeInTheDocument();
     expect(screen.getByText(/3 \/ 4 GPUs Available/i)).toBeInTheDocument();
+  });
+
+  it("disables RESERVED EV charging ports and lets user select AVAILABLE ports", () => {
+    const onSelectPort = vi.fn();
+    const units = [
+      { id: "u1", unit_code: "PORT-01", label: "PORT-01", status: "available", availability_status: "available", is_available: true },
+      { id: "u4", unit_code: "PORT-04", label: "PORT-04", status: "available", availability_status: "reserved", is_available: false, conflicts: [{ slot_start: "2027-01-01T16:00:00Z", slot_end: "2027-01-01T17:00:00Z" }] },
+    ];
+
+    render(
+      <EvStationSelector
+        details={{ station_name: "Central Hub", connector_type: "CCS2", power_capacity_kw: 150 }}
+        units={units}
+        unitId="u1"
+        setUnitId={onSelectPort}
+        slotStart="2027-01-01T16:00"
+        setSlotStart={vi.fn()}
+        durationMins={60}
+        setDurationMins={vi.fn()}
+      />
+    );
+
+    const p1Btn = screen.getByRole("button", { name: /PORT-01/i });
+    const p4Btn = screen.getByRole("button", { name: /PORT-04/i });
+    expect(p1Btn).not.toBeDisabled();
+    expect(p4Btn).toBeDisabled();
+    expect(p4Btn).toHaveAttribute("data-port-status", "reserved");
+    p1Btn.click();
+    expect(onSelectPort).toHaveBeenCalledWith("u1");
   });
 });

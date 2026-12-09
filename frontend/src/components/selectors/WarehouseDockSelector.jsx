@@ -41,8 +41,9 @@ export default function WarehouseDockSelector({
         </span>
         <div className="grid gap-2.5 sm:grid-cols-2">
           {units.map((u) => {
-            const isSelected = unitId === u.id;
-            const unavailable = u.status !== "available";
+            const effStatus = u.availability_status || u.status;
+            const unavailable = effStatus !== "available";
+            const isSelected = unitId === u.id && !unavailable;
             return (
               <button
                 key={u.id}
@@ -52,6 +53,8 @@ export default function WarehouseDockSelector({
                 className={`flex items-center justify-between rounded-xl border p-3 text-left transition ${
                   isSelected
                     ? "border-indigo-600 bg-indigo-50 ring-2 ring-indigo-200"
+                    : effStatus === "reserved"
+                    ? "border-rose-200 bg-rose-50/70 text-rose-900 cursor-not-allowed"
                     : unavailable
                     ? "border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed"
                     : "border-slate-200 bg-white hover:border-indigo-400"
@@ -60,7 +63,7 @@ export default function WarehouseDockSelector({
                 <div className="flex items-center gap-2.5">
                   <span
                     className={`flex h-9 w-9 items-center justify-center rounded-lg ${
-                      isSelected ? "bg-indigo-600 text-white" : "bg-indigo-100 text-indigo-700"
+                      isSelected ? "bg-indigo-600 text-white" : effStatus === "reserved" ? "bg-rose-100 text-rose-600" : "bg-indigo-100 text-indigo-700"
                     }`}
                   >
                     <Truck className="h-4 w-4" />
@@ -72,12 +75,14 @@ export default function WarehouseDockSelector({
                 </div>
                 <span
                   className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
-                    u.status === "available"
+                    effStatus === "available"
                       ? "bg-emerald-100 text-emerald-700"
+                      : effStatus === "reserved"
+                      ? "bg-rose-100 text-rose-700"
                       : "bg-amber-100 text-amber-700"
                   }`}
                 >
-                  {u.status}
+                  {effStatus}
                 </span>
               </button>
             );

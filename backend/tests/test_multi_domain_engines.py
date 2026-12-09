@@ -288,3 +288,138 @@ def test_lab_parking_warehouse_workflows_and_expiration(app, client, register_an
     )
     assert wh_overlap.status_code == 409
     assert wh_overlap.get_json()["code"] == "TIME_SLOT_CONFLICT"
+
+
+def test_ev_charging_real_time_port_availability_sync_overlap_and_restoration(app, client, register_and_login):
+    from concurrent.futures import ThreadPoolExecutor
+
+    _, prov_h = register_and_login("EV Network", "ev-net@example.com", role="provider")
+    _, user_a_h = register_and_login("Driver A", "drivera-ev@example.com", role="consumer")
+    _, user_b_h = register_and_login("Driver B", "driverb-ev@example.com", role="consumer")
+
+    created = client.post(
+        "/api/resources",
+        headers=prov_h,
+        json={
+            "domain_slug": "ev_charging",
+            "title": "Metro EV Hub",
+            "description": "Fast DC station",
+            "location": "Downtown",
+            "details": {
+                "station_name": "Metro Hub",
+                "connector_type": "CCS2",
+                "power_capacity_kw": 150,
+                "port_count": 4,
+            },
+        },
+    ).get_json()["data"]["resource"]
+    rid = created["id"]
+    units_by_code = {u["unit_code"]: u["id"] for u in created["units"]}
+    port_04_id = units_by_code["PORT-04"]
+    port_01_id = units_by_code["PORT-01"]
+
+    slot_4pm = (utcnow() + timedelta(days=1)).replace(hour=16, minute=0, second=0, microsecond=0)
+    slot_430pm = slot_4pm + timedelta(minutes=30)
+    slot_5pm = slot_4pm + timedelta(hours=1)
+
+    # 1. User A holds & confirms PORT-04 from 4:00 PM to 5:00 PM
+    hold_a = client.post(
+        f"/api/resources/{rid}/holds",
+        headers=user_a_h,
+        json={"unit_id": port_04_id, "slot_start": slot_4pm.isoformat(), "duration_minutes": 60},
+    )
+    assert hold_a.status_code == 201
+    hold_a_id = hold_a.get_json()["data"]["hold"]["id"]
+    conf_a = client.post(
+        f"/api/reservations/holds/{hold_a_id}/confirm",
+        headers={**user_a_h, "Idempotency-Key": "ev-sync-conf-a"},
+    )
+    assert conf_a.status_code == 200
+    resv_a_id = conf_a.get_json()["data"]["reservation"]["id"]
+
+    # 2. User B checks availability for 4:00 PM - 5:00 PM -> PORT-04 MUST show RESERVED, PORT-01 AVAILABLE
+    avail_4pm = client.get(
+        f"/api/resources/{rid}/availability",
+        query_string={"slot_start": slot_4pm.isoformat(), "duration_minutes": 60},
+    ).get_json()["data"]["availability"]
+    map_4pm = {u["unit_code"]: u for u in avail_4pm["units"]}
+    assert map_4pm["PORT-04"]["availability_status"] == "reserved"
+    assert map_4pm["PORT-04"]["is_available"] is False
+    assert map_4pm["PORT-01"]["availability_status"] == "available"
+    assert map_4pm["PORT-01"]["is_available"] is True
+
+    # 3. Overlapping 4:30 PM - 5:30 PM shows PORT-04 RESERVED and rejects booking
+    avail_430 = client.get(
+        f"/api/resources/{rid}/availability",
+        query_string={"slot_start": slot_430pm.isoformat(), "duration_minutes": 60},
+    ).get_json()["data"]["availability"]
+    assert {u["unit_code"]: u for u in avail_430["units"]}["PORT-04"]["availability_status"] == "reserved"
+
+    overlap_try = client.post(
+        f"/api/resources/{rid}/holds",
+        headers=user_b_h,
+        json={"unit_id": port_04_id, "slot_start": slot_430pm.isoformat(), "duration_minutes": 60},
+    )
+    assert overlap_try.status_code == 409
+    assert overlap_try.get_json()["code"] == "TIME_SLOT_CONFLICT"
+
+    # 4. Non-overlapping 5:00 PM - 6:00 PM shows PORT-04 AVAILABLE and succeeds
+    avail_5pm = client.get(
+        f"/api/resources/{rid}/availability",
+        query_string={"slot_start": slot_5pm.isoformat(), "duration_minutes": 60},
+    ).get_json()["data"]["availability"]
+    assert {u["unit_code"]: u for u in avail_5pm["units"]}["PORT-04"]["availability_status"] == "available"
+
+    # 5. User B books PORT-01 for 4:00 PM - 5:00 PM -> succeeds
+    hold_b = client.post(
+        f"/api/resources/{rid}/holds",
+        headers=user_b_h,
+        json={"unit_id": port_01_id, "slot_start": slot_4pm.isoformat(), "duration_minutes": 60},
+    )
+    assert hold_b.status_code == 201
+
+    # 6. User A cancels reservation -> PORT-04 immediately returns to AVAILABLE for 4:00 PM
+    cancel_a = client.post(f"/api/reservations/{resv_a_id}/cancel", headers=user_a_h)
+    assert cancel_a.status_code == 200
+    avail_after_cancel = client.get(
+        f"/api/resources/{rid}/availability",
+        query_string={"slot_start": slot_4pm.isoformat(), "duration_minutes": 60},
+    ).get_json()["data"]["availability"]
+    assert {u["unit_code"]: u for u in avail_after_cancel["units"]}["PORT-04"]["availability_status"] == "available"
+
+    # 7. Hold expiry immediately restores PORT-04 to AVAILABLE via lazy expiration on availability fetch
+    hold_temp = client.post(
+        f"/api/resources/{rid}/holds",
+        headers=user_a_h,
+        json={"unit_id": port_04_id, "slot_start": slot_4pm.isoformat(), "duration_minutes": 60},
+    ).get_json()["data"]["hold"]
+    with app.app_context():
+        h = db.session.get(ResourceHold, hold_temp["id"])
+        h.expires_at = utcnow() - timedelta(seconds=5)
+        db.session.commit()
+
+    avail_after_exp = client.get(
+        f"/api/resources/{rid}/availability",
+        query_string={"slot_start": slot_4pm.isoformat(), "duration_minutes": 60},
+    ).get_json()["data"]["availability"]
+    assert {u["unit_code"]: u for u in avail_after_exp["units"]}["PORT-04"]["availability_status"] == "available"
+
+    # 8. Concurrent booking race on PORT-04 for the same window -> exactly 1 winner
+    _, c1_h = register_and_login("C1", "c1-ev@example.com", role="consumer")
+    _, c2_h = register_and_login("C2", "c2-ev@example.com", role="consumer")
+    _, c3_h = register_and_login("C3", "c3-ev@example.com", role="consumer")
+    _, c4_h = register_and_login("C4", "c4-ev@example.com", role="consumer")
+
+    def _book_port_04(hdrs):
+        c = app.test_client()
+        return c.post(
+            f"/api/resources/{rid}/holds",
+            headers=hdrs,
+            json={"unit_id": port_04_id, "slot_start": slot_4pm.isoformat(), "duration_minutes": 60},
+        ).status_code
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        race_codes = list(pool.map(_book_port_04, [c1_h, c2_h, c3_h, c4_h]))
+
+    assert race_codes.count(201) == 1
+    assert race_codes.count(409) == 3

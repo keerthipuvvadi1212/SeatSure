@@ -1,11 +1,14 @@
 import uuid
-from sqlalchemy import select
+from datetime import timedelta
+from sqlalchemy import and_, select
 from app.extensions import db
 from app.models.domain import Resource, ResourceAvailability, ResourceUnit
 from app.models.domain_details import ComputeResourceDetail
 from app.models.reservation import ResourceAllocation
 from app.services.reservation_engine.expiration_engine import expire_stale_resource_holds
 from app.utils.errors import AppError
+from app.utils.time import to_iso_utc, utcnow
+from app.utils.validators import parse_iso_datetime, parse_positive_int
 
 
 def reconcile_resource(resource_id: uuid.UUID, expire_first: bool = True) -> dict:
@@ -117,3 +120,123 @@ def reconcile_resource(resource_id: uuid.UUID, expire_first: bool = True) -> dic
         "confirmed_allocations_count": len(confirmed_allocs),
         "details": details,
     }
+
+
+def _parse_optional_window(params: dict | None) -> tuple:
+    if not params:
+        return None, None
+
+    raw_start = params.get("slot_start") or params.get("arrival_time") or params.get("entry_time")
+    raw_date = params.get("date")
+    if raw_date and raw_start and "T" not in str(raw_start):
+        raw_start = f"{str(raw_date).strip()}T{str(raw_start).strip()}"
+
+    if not raw_start:
+        return None, None
+
+    window_start = parse_iso_datetime(raw_start, "slot_start")
+    raw_end = params.get("slot_end") or params.get("exit_time")
+    if raw_end:
+        window_end = parse_iso_datetime(raw_end, "slot_end")
+    else:
+        raw_dur = params.get("duration_minutes") or params.get("charging_duration_minutes") or 60
+        try:
+            dur_int = int(raw_dur) if not isinstance(raw_dur, bool) else -1
+        except (TypeError, ValueError):
+            raise AppError("duration_minutes must be a positive integer", status_code=400, code="INVALID_QUANTITY")
+        duration_minutes = parse_positive_int(dur_int, "duration_minutes")
+        window_end = window_start + timedelta(minutes=duration_minutes)
+
+    if window_end <= window_start:
+        raise AppError("End time must be after start time", status_code=400, code="INVALID_TIME_WINDOW")
+    return window_start, window_end
+
+
+def get_resource_time_window_availability(
+    resource_id: uuid.UUID,
+    params: dict | None = None,
+    expire_first: bool = True,
+) -> dict:
+    """
+    Return G5-reconciled resource inventory plus live per-unit availability
+    status ('available' | 'reserved' | 'maintenance') checked against active holds
+    and confirmed reservations overlapping the requested [slot_start, slot_end).
+    """
+    snapshot = reconcile_resource(resource_id, expire_first=expire_first)
+    resource = db.session.get(Resource, resource_id)
+    window_start, window_end = _parse_optional_window(params)
+
+    units = (
+        db.session.execute(
+            select(ResourceUnit)
+            .where(ResourceUnit.resource_id == resource_id)
+            .order_by(ResourceUnit.unit_code.asc())
+        )
+        .scalars()
+        .all()
+    )
+
+    conflicts_by_unit: dict = {}
+    if units and window_start is not None and window_end is not None:
+        unit_ids = [u.id for u in units]
+        overlapping = (
+            db.session.execute(
+                select(ResourceAllocation).where(
+                    ResourceAllocation.unit_id.in_(unit_ids),
+                    ResourceAllocation.status.in_(["active_hold", "confirmed"]),
+                    and_(
+                        ResourceAllocation.slot_start < window_end,
+                        ResourceAllocation.slot_end > window_start,
+                    ),
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for alloc in overlapping:
+            conflicts_by_unit.setdefault(alloc.unit_id, []).append(
+                {
+                    "slot_start": to_iso_utc(alloc.slot_start),
+                    "slot_end": to_iso_utc(alloc.slot_end),
+                    "status": alloc.status,
+                }
+            )
+
+    enriched_units = []
+    available_count = 0
+    reserved_count = 0
+
+    for u in units:
+        u_dict = u.to_dict()
+        unit_conflicts = conflicts_by_unit.get(u.id, [])
+        if resource.status != "active":
+            avail_status = resource.status
+            is_avail = False
+        elif u.status != "available":
+            avail_status = u.status
+            is_avail = False
+        elif unit_conflicts:
+            avail_status = "reserved"
+            is_avail = False
+            reserved_count += 1
+        else:
+            avail_status = "available"
+            is_avail = True
+            available_count += 1
+
+        u_dict["availability_status"] = avail_status
+        u_dict["is_available"] = is_avail
+        u_dict["conflicts"] = unit_conflicts
+        enriched_units.append(u_dict)
+
+    if isinstance(snapshot.get("details"), dict) and units:
+        snapshot["details"]["available_units"] = available_count
+        snapshot["details"]["reserved_units"] = reserved_count
+
+    snapshot["checked_at"] = to_iso_utc(utcnow())
+    snapshot["slot_start"] = to_iso_utc(window_start)
+    snapshot["slot_end"] = to_iso_utc(window_end)
+    snapshot["available_units_count"] = available_count
+    snapshot["reserved_units_count"] = reserved_count
+    snapshot["units"] = enriched_units
+    return snapshot

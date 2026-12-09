@@ -20,7 +20,10 @@ from app.services.reservation_engine.expiration_engine import (
     expire_stale_resource_holds_in_tx,
     sweep_all_expired_holds,
 )
-from app.services.reservation_engine.reconciliation_engine import reconcile_resource
+from app.services.reservation_engine.reconciliation_engine import (
+    get_resource_time_window_availability,
+    reconcile_resource,
+)
 from app.utils.errors import AppError
 from app.utils.time import utcnow
 from app.utils.validators import parse_iso_datetime, parse_positive_int, require_non_empty_string
@@ -366,12 +369,14 @@ def list_resources(filters: dict | None = None) -> list[dict]:
     return [r.to_dict(include_units=True) for r in resources]
 
 
-def get_resource_detail(resource_id: uuid.UUID) -> dict:
-    snapshot = reconcile_resource(resource_id, expire_first=True)
+def get_resource_detail(resource_id: uuid.UUID, params: dict | None = None) -> dict:
+    snapshot = get_resource_time_window_availability(resource_id, params=params, expire_first=True)
     resource = db.session.get(Resource, resource_id)
     if resource is None:
         raise AppError("Resource not found", status_code=404, code="RESOURCE_NOT_FOUND")
     payload = resource.to_dict(include_units=True)
+    if snapshot.get("units"):
+        payload["units"] = snapshot["units"]
     payload["reconciliation"] = snapshot
     return payload
 
