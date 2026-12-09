@@ -35,22 +35,14 @@ def _send_email_message(to_email: str, subject: str, plain_body: str, html_body:
     if "gmail" in host.lower():
         password = password.replace(" ", "")
 
-    placeholder_users = {
-        "your_real_email@gmail.com",
-        "your.gmail@gmail.com",
-        "your_actual_email@gmail.com",
-        "your_seatsure_sender@gmail.com",
-    }
-    placeholder_pws = {
-        "abcdefghijklmnop",
-        "your-16-char-app-password",
-        "your_16_char_app_password",
-        "your_google_app_password",
-    }
-    if username.lower() in placeholder_users or password.lower() in placeholder_pws:
+    if (
+        username.lower().startswith(("your_", "your-", "your."))
+        or password.lower() in {"abcdefghijklmnop", "your-16-char-app-password", "your_16_char_app_password", "your_google_app_password"}
+        or (len(password) >= 8 and set(password.lower()) == {"x"})
+    ):
         return EmailDeliveryResult(
             delivered=False,
-            error="Placeholder SMTP credentials detected in backend/.env. Replace SMTP_USER and SMTP_PASSWORD with your real Gmail address and 16-character App Password, then restart run.py.",
+            error="Placeholder SMTP credentials are still set in backend/.env. Replace SMTP_USER and SMTP_PASSWORD with your actual Gmail address and 16-character Google App Password, save backend/.env, and restart run.py.",
         )
 
     from_email = current_app.config.get("SMTP_FROM_EMAIL", "no-reply@seatsure.local").strip()
@@ -84,6 +76,18 @@ def _send_email_message(to_email: str, subject: str, plain_body: str, html_body:
                     server.login(username, password)
                 server.send_message(msg)
         return EmailDeliveryResult(delivered=True)
+    except smtplib.SMTPAuthenticationError as exc:
+        current_app.logger.error("SMTP authentication failed for %s: %s", to_email, exc)
+        return EmailDeliveryResult(
+            delivered=False,
+            error="SMTP authentication rejected by mail server (535). Check your sender email and 16-character App Password in backend/.env.",
+        )
+    except smtplib.SMTPServerDisconnected as exc:
+        current_app.logger.error("SMTP server disconnected while sending to %s: %s", to_email, exc)
+        return EmailDeliveryResult(
+            delivered=False,
+            error="Mail server closed the connection during SMTP login/handshake. Verify your Gmail address, 16-character App Password, and port/TLS settings in backend/.env, then restart run.py.",
+        )
     except (smtplib.SMTPException, OSError) as exc:
         current_app.logger.error("SMTP delivery failed to %s: %s", to_email, exc)
         return EmailDeliveryResult(delivered=False, error=str(exc))
