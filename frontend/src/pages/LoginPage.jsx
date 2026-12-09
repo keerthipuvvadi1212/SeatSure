@@ -22,6 +22,7 @@ export default function LoginPage() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (submitting) return;
     setError("");
     if (!email.trim() || !password) {
       setError("Please enter both email and password.");

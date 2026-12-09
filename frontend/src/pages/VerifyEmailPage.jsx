@@ -16,13 +16,19 @@ export default function VerifyEmailPage() {
   const [email, setEmail] = useState(location.state?.email || "");
   const [digits, setDigits] = useState(["", "", "", "", "", ""]);
   const [cooldown, setCooldown] = useState(location.state?.cooldownSeconds ?? 0);
+  const [resumedBanner] = useState(
+    location.state?.resumedUnverified && location.state?.cooldownActive
+      ? "An unverified account for this email already exists. Enter the verification code sent earlier or wait for the resend timer."
+      : ""
+  );
   const [smtpNotice, setSmtpNotice] = useState(
-    location.state?.emailSent === false
+    location.state?.emailSent === false && !location.state?.cooldownActive
       ? location.state?.deliveryError ||
-          "Verification email could not be sent yet. Configure SMTP settings in backend/.env (or run local_smtp_sink.py), restart the backend, and click Resend OTP."
+          "We couldn't send your verification code. Please check your SMTP settings in backend/.env and click Resend OTP."
       : ""
   );
   const [error, setError] = useState("");
+  const [successMsg, setSuccessMsg] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [resending, setResending] = useState(false);
 
@@ -80,7 +86,9 @@ export default function VerifyEmailPage() {
 
   const handleVerify = async (e) => {
     e.preventDefault();
+    if (submitting) return;
     setError("");
+    setSuccessMsg("");
     const code = digits.join("");
     if (!email.trim()) {
       setError("Please enter your registered email address.");
@@ -94,7 +102,8 @@ export default function VerifyEmailPage() {
     setSubmitting(true);
     try {
       const user = await verifyEmail({ email: email.trim(), otp: code });
-      toast.success("Email verified! Welcome to SeatSure.");
+      setSuccessMsg("Email verified successfully! Signing you in...");
+      toast.success("Email verified successfully! Welcome to SeatSure.");
       const role = user?.canonical_role || user?.role;
       navigate(role === "provider" || role === "organizer" ? "/provider" : "/dashboard", {
         replace: true,
@@ -107,21 +116,29 @@ export default function VerifyEmailPage() {
   };
 
   const handleResend = async () => {
+    if (resending || cooldown > 0) return;
     if (!email.trim()) {
       setError("Enter your email address before resending.");
       return;
     }
     setResending(true);
     setError("");
+    setSuccessMsg("");
     setSmtpNotice("");
     try {
       const res = await authService.resendOtp({ email: email.trim() });
       setCooldown(res.cooldown_seconds || 60);
+      setSuccessMsg(res.message || "A new 6-digit verification code has been sent to your email.");
       toast.success(res.message || "Verification code sent.");
     } catch (err) {
       const retry = err?.response?.data?.details?.retry_after_seconds;
       if (retry) setCooldown(retry);
-      setError(extractErrorMessage(err, "Unable to resend verification code."));
+      const detailMsg = err?.response?.data?.details?.delivery_error;
+      setError(
+        detailMsg
+          ? `${extractErrorMessage(err, "We couldn't send your verification code. Please try again.")} (${detailMsg})`
+          : extractErrorMessage(err, "We couldn't send your verification code. Please try again.")
+      );
     } finally {
       setResending(false);
     }
@@ -140,10 +157,23 @@ export default function VerifyEmailPage() {
           </div>
         </div>
 
+        {resumedBanner && (
+          <div className="mt-5 rounded-xl border border-indigo-200 bg-indigo-50 p-3.5 text-xs leading-relaxed text-indigo-900">
+            <p className="font-bold">Unverified Account Found</p>
+            <p className="mt-1">{resumedBanner}</p>
+          </div>
+        )}
+
         {smtpNotice && (
           <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50/90 p-3.5 text-xs leading-relaxed text-amber-900">
-            <p className="font-bold text-amber-950">Email setup required to receive OTP codes</p>
+            <p className="font-bold text-amber-950">We couldn&apos;t send your verification code</p>
             <p className="mt-1">{smtpNotice}</p>
+          </div>
+        )}
+
+        {successMsg && (
+          <div className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-xs font-medium text-emerald-800">
+            {successMsg}
           </div>
         )}
 

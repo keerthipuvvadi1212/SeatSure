@@ -35,8 +35,16 @@ def _send_email_message(to_email: str, subject: str, plain_body: str, html_body:
     if "gmail" in host.lower():
         password = password.replace(" ", "")
 
-    placeholder_users = {"your_real_email@gmail.com", "your.gmail@gmail.com"}
-    placeholder_pws = {"abcdefghijklmnop", "your-16-char-app-password"}
+    placeholder_users = {
+        "your_real_email@gmail.com",
+        "your.gmail@gmail.com",
+        "your_seatsure_sender@gmail.com",
+    }
+    placeholder_pws = {
+        "abcdefghijklmnop",
+        "your-16-char-app-password",
+        "your_google_app_password",
+    }
     if username.lower() in placeholder_users or password.lower() in placeholder_pws:
         return EmailDeliveryResult(
             delivered=False,

@@ -41,7 +41,7 @@ def _ensure_role_membership(user: User, role_name: str) -> None:
         db.session.add(UserRole(user_id=user.id, role_id=role_obj.id))
 
 
-def _issue_email_otp(user: User) -> tuple[str, int]:
+def _issue_email_otp(user: User) -> tuple[EmailOTP, str, int]:
     now = utcnow()
     ttl = int(current_app.config.get("EMAIL_OTP_EXPIRES_SECONDS", 300))
 
@@ -70,7 +70,12 @@ def _issue_email_otp(user: User) -> tuple[str, int]:
         last_sent_at=now,
     )
     db.session.add(otp_record)
-    return otp_code, max(1, ttl // 60)
+    return otp_record, otp_code, max(1, ttl // 60)
+
+
+def _backoff_failed_otp_cooldown(otp_record: EmailOTP, cooldown: int) -> None:
+    otp_record.last_sent_at = utcnow() - timedelta(seconds=cooldown + 1)
+    db.session.commit()
 
 
 def register_user(data: dict) -> dict:
@@ -94,11 +99,86 @@ def register_user(data: dict) -> dict:
         )
     role = raw_role.strip().lower()
     canonical = canonicalize_role(role)
+    cooldown = int(current_app.config.get("EMAIL_OTP_RESEND_COOLDOWN_SECONDS", 60))
+    now = utcnow()
 
-    existing = User.query.filter_by(email=email).first()
+    existing = (
+        db.session.execute(select(User).where(User.email == email).with_for_update())
+        .scalar_one_or_none()
+    )
+
     if existing is not None:
-        raise AppError("An account with this email already exists", status_code=409, code="EMAIL_EXISTS")
+        if existing.email_verified:
+            db.session.rollback()
+            raise AppError(
+                "An account with this email already exists. Please log in.",
+                status_code=409,
+                code="EMAIL_EXISTS",
+            )
 
+        # Case C: Reuse existing unverified account safely without creating duplicates
+        existing.full_name = full_name
+        existing.password_hash = generate_password_hash(password)
+
+        latest_otp = (
+            db.session.execute(
+                select(EmailOTP)
+                .where(EmailOTP.user_id == existing.id, EmailOTP.purpose == "email_verification")
+                .order_by(EmailOTP.created_at.desc())
+                .with_for_update()
+                .limit(1)
+            )
+            .scalar_one_or_none()
+        )
+        if latest_otp is not None and latest_otp.consumed_at is None and latest_otp.expires_at > now:
+            elapsed = (now - latest_otp.last_sent_at).total_seconds()
+            if elapsed < cooldown:
+                retry_after = int(cooldown - elapsed) + 1
+                db.session.commit()
+                return {
+                    "user": existing.to_dict(),
+                    "verification_required": True,
+                    "resumed_unverified": True,
+                    "created_new": False,
+                    "email_sent": False,
+                    "cooldown_active": True,
+                    "cooldown_seconds": retry_after,
+                    "delivery_error": None,
+                    "message": f"An unverified account already exists for this email. Enter your verification code or resend in {retry_after}s.",
+                }
+
+        otp_record, otp_code, expires_minutes = _issue_email_otp(existing)
+        record_audit_log(existing.id, "user.registration_resumed", "user", existing.id, {"role": existing.role})
+        db.session.commit()
+
+        delivery = send_verification_otp_email(existing.email, existing.full_name, otp_code, expires_minutes=expires_minutes)
+        if not delivery.delivered:
+            _backoff_failed_otp_cooldown(otp_record, cooldown)
+            return {
+                "user": existing.to_dict(),
+                "verification_required": True,
+                "resumed_unverified": True,
+                "created_new": False,
+                "email_sent": False,
+                "cooldown_active": False,
+                "cooldown_seconds": 0,
+                "delivery_error": delivery.error,
+                "message": "We couldn't send your verification code. Please try again.",
+            }
+
+        return {
+            "user": existing.to_dict(),
+            "verification_required": True,
+            "resumed_unverified": True,
+            "created_new": False,
+            "email_sent": True,
+            "cooldown_active": False,
+            "cooldown_seconds": cooldown,
+            "delivery_error": None,
+            "message": "Continuing verification. A fresh 6-digit verification code has been sent to your email.",
+        }
+
+    # Case A: Create new unverified account (wrap flush + commit so concurrent inserts serialize safely)
     user = User(
         full_name=full_name,
         email=email,
@@ -107,46 +187,76 @@ def register_user(data: dict) -> dict:
         is_active=True,
         email_verified=False,
     )
-    db.session.add(user)
-    db.session.flush()
-
-    _ensure_role_membership(user, canonical)
-    if canonical == "provider":
-        org_name = (
-            data.get("organization_name").strip()
-            if isinstance(data.get("organization_name"), str) and data.get("organization_name").strip()
-            else full_name
-        )
-        provider_type = (
-            data.get("provider_type").strip()
-            if isinstance(data.get("provider_type"), str) and data.get("provider_type").strip()
-            else ("event_organizer" if role == "organizer" else "general")
-        )
-        provider = Provider(
-            user_id=user.id,
-            organization_name=org_name[:160],
-            provider_type=provider_type[:60],
-            status="approved",
-            verified_at=utcnow(),
-        )
-        db.session.add(provider)
-
-    otp_code, expires_minutes = _issue_email_otp(user)
-    record_audit_log(user.id, "user.registered", "user", user.id, {"role": role, "canonical_role": canonical})
-
     try:
+        db.session.add(user)
+        db.session.flush()
+
+        _ensure_role_membership(user, canonical)
+        if canonical == "provider":
+            org_name = (
+                data.get("organization_name").strip()
+                if isinstance(data.get("organization_name"), str) and data.get("organization_name").strip()
+                else full_name
+            )
+            provider_type = (
+                data.get("provider_type").strip()
+                if isinstance(data.get("provider_type"), str) and data.get("provider_type").strip()
+                else ("event_organizer" if role == "organizer" else "general")
+            )
+            provider = Provider(
+                user_id=user.id,
+                organization_name=org_name[:160],
+                provider_type=provider_type[:60],
+                status="approved",
+                verified_at=utcnow(),
+            )
+            db.session.add(provider)
+
+        otp_record, otp_code, expires_minutes = _issue_email_otp(user)
+        record_audit_log(user.id, "user.registered", "user", user.id, {"role": role, "canonical_role": canonical})
         db.session.commit()
     except IntegrityError:
         db.session.rollback()
-        raise AppError("An account with this email already exists", status_code=409, code="EMAIL_EXISTS")
+        raced = db.session.execute(select(User).where(User.email == email)).scalar_one_or_none()
+        if raced is not None and not raced.email_verified:
+            return {
+                "user": raced.to_dict(),
+                "verification_required": True,
+                "resumed_unverified": True,
+                "created_new": False,
+                "email_sent": False,
+                "cooldown_active": True,
+                "cooldown_seconds": cooldown,
+                "delivery_error": None,
+                "message": "Account registration is in progress. Please verify your email or retry in a moment.",
+            }
+        raise AppError("An account with this email already exists. Please log in.", status_code=409, code="EMAIL_EXISTS")
 
     delivery = send_verification_otp_email(user.email, user.full_name, otp_code, expires_minutes=expires_minutes)
+    if not delivery.delivered:
+        _backoff_failed_otp_cooldown(otp_record, cooldown)
+        return {
+            "user": user.to_dict(),
+            "verification_required": True,
+            "resumed_unverified": False,
+            "created_new": True,
+            "email_sent": False,
+            "cooldown_active": False,
+            "cooldown_seconds": 0,
+            "delivery_error": delivery.error,
+            "message": "We couldn't send your verification code. Please try again.",
+        }
+
     return {
         "user": user.to_dict(),
         "verification_required": True,
-        "email_sent": delivery.delivered,
-        "delivery_error": delivery.error,
-        "cooldown_seconds": int(current_app.config.get("EMAIL_OTP_RESEND_COOLDOWN_SECONDS", 60)),
+        "resumed_unverified": False,
+        "created_new": True,
+        "email_sent": True,
+        "cooldown_active": False,
+        "cooldown_seconds": cooldown,
+        "delivery_error": None,
+        "message": "Account created! A 6-digit verification code has been sent to your email.",
     }
 
 
@@ -234,8 +344,12 @@ def resend_verification_otp(data: dict) -> dict:
         raise AppError("Invalid JSON request body", status_code=400, code="INVALID_PAYLOAD")
 
     email = validate_email(data.get("email"))
-    user = User.query.filter_by(email=email).first()
+    user = (
+        db.session.execute(select(User).where(User.email == email).with_for_update())
+        .scalar_one_or_none()
+    )
     if user is None or user.email_verified:
+        db.session.rollback()
         return {
             "email_sent": False,
             "processed": True,
@@ -249,14 +363,16 @@ def resend_verification_otp(data: dict) -> dict:
             select(EmailOTP)
             .where(EmailOTP.user_id == user.id, EmailOTP.purpose == "email_verification")
             .order_by(EmailOTP.created_at.desc())
+            .with_for_update()
             .limit(1)
         )
         .scalar_one_or_none()
     )
-    if latest_otp is not None:
+    if latest_otp is not None and latest_otp.expires_at > now:
         elapsed = (now - latest_otp.last_sent_at).total_seconds()
         if elapsed < cooldown:
             retry_after = int(cooldown - elapsed) + 1
+            db.session.rollback()
             raise AppError(
                 f"Please wait {retry_after} seconds before requesting another verification code.",
                 status_code=429,
@@ -264,17 +380,22 @@ def resend_verification_otp(data: dict) -> dict:
                 details={"retry_after_seconds": retry_after},
             )
 
-    otp_code, expires_minutes = _issue_email_otp(user)
+    otp_record, otp_code, expires_minutes = _issue_email_otp(user)
     record_audit_log(user.id, "user.otp_resent", "user", user.id, {})
     db.session.commit()
 
     delivery = send_verification_otp_email(user.email, user.full_name, otp_code, expires_minutes=expires_minutes)
     if not delivery.delivered:
+        _backoff_failed_otp_cooldown(otp_record, cooldown)
         raise AppError(
-            delivery.error or "Unable to deliver verification email. Check SMTP settings in backend/.env and try again.",
+            "We couldn't send your verification code. Please try again.",
             status_code=502,
             code="SMTP_DELIVERY_FAILED",
-            details={"email_sent": False, "delivery_error": delivery.error},
+            details={
+                "email_sent": False,
+                "cooldown_seconds": 0,
+                "delivery_error": delivery.error,
+            },
         )
     return {
         "email_sent": True,

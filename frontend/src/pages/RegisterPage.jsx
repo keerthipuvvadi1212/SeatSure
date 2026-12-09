@@ -32,6 +32,7 @@ export default function RegisterPage() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (submitting) return;
     setError("");
 
     if (!form.full_name.trim()) {
@@ -65,17 +66,21 @@ export default function RegisterPage() {
       }
       const res = await register(payload);
       if (res.email_sent) {
-        toast.success("Account created! Enter the 6-digit OTP sent to your email.");
+        toast.success(res.message || "Verification code sent to your email!");
+      } else if (res.resumed_unverified && res.cooldown_active) {
+        toast.info(res.message || "Continuing verification for your unverified account.");
       } else {
-        toast.info(res.message || "Account created. Email verification is required.");
+        toast.error(res.message || "We couldn't send your verification code. Please try again.");
       }
       navigate("/verify-email", {
         replace: true,
         state: {
           email: form.email.trim(),
           emailSent: res.email_sent,
-          deliveryError: res.delivery_error,
-          cooldownSeconds: res.cooldown_seconds || 60,
+          resumedUnverified: res.resumed_unverified,
+          cooldownActive: res.cooldown_active,
+          deliveryError: res.delivery_error || (!res.email_sent && !res.cooldown_active ? res.message : ""),
+          cooldownSeconds: res.cooldown_seconds ?? (res.email_sent ? 60 : 0),
         },
       });
     } catch (err) {

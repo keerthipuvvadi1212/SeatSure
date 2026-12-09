@@ -1,8 +1,12 @@
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+import smtplib
+import threading
 from app.extensions import db
 from app.models.auth_security import EmailOTP, PasswordResetToken
 from app.models.user import User
-from app.services.email_service import EmailDeliveryResult
+from app.services.email_service import EmailDeliveryResult, send_verification_otp_email
 from app.utils.time import utcnow
 
 
@@ -205,3 +209,298 @@ def test_smtp_unconfigured_reports_honest_failure(app, client, monkeypatch):
     data = res.get_json()["data"]
     assert data["email_sent"] is False
     assert data["delivery_error"] is not None
+    assert data["cooldown_seconds"] == 0
+
+
+def test_unverified_email_re_registration_reuses_account_and_allows_retry(app, client, monkeypatch):
+    # Case D: First registration attempt fails SMTP delivery -> account stays unverified & retryable
+    monkeypatch.setitem(app.config, "SMTP_HOST", "")
+    first = client.post(
+        "/api/auth/register",
+        json={"full_name": "Retry User", "email": "retry@example.com", "password": "Password123!"},
+    )
+    assert first.status_code == 201
+    d1 = first.get_json()["data"]
+    assert d1["email_sent"] is False
+    assert d1["cooldown_seconds"] == 0
+
+    with app.app_context():
+        users = User.query.filter_by(email="retry@example.com").all()
+        assert len(users) == 1
+        assert users[0].email_verified is False
+
+    # Case C: SMTP now succeeds, user registers again with same unverified email -> reuses existing account (no 409)
+    captured = {}
+
+    def fake_send_otp(to_email, full_name, otp_code, expires_minutes=5):
+        captured["otp_retry"] = otp_code
+        return EmailDeliveryResult(delivered=True)
+
+    monkeypatch.setattr("app.services.auth_service.send_verification_otp_email", fake_send_otp)
+
+    second = client.post(
+        "/api/auth/register",
+        json={"full_name": "Retry User Updated", "email": "retry@example.com", "password": "NewPassword123!"},
+    )
+    assert second.status_code == 200
+    d2 = second.get_json()["data"]
+    assert d2["resumed_unverified"] is True
+    assert d2["email_sent"] is True
+
+    with app.app_context():
+        users = User.query.filter_by(email="retry@example.com").all()
+        assert len(users) == 1
+        assert users[0].full_name == "Retry User Updated"
+
+    # Re-registering AGAIN immediately within 60s cooldown returns cooldown notice instead of 409 or sending duplicate
+    third = client.post(
+        "/api/auth/register",
+        json={"full_name": "Retry User Updated", "email": "retry@example.com", "password": "NewPassword123!"},
+    )
+    assert third.status_code == 200
+    d3 = third.get_json()["data"]
+    assert d3["cooldown_active"] is True
+    assert d3["email_sent"] is False
+
+    # Verify with OTP, then Case B: trying to register verified email returns 409 "Please log in."
+    ver = client.post(
+        "/api/auth/verify-email",
+        json={"email": "retry@example.com", "otp": captured["otp_retry"]},
+    )
+    assert ver.status_code == 200
+
+    verified_dup = client.post(
+        "/api/auth/register",
+        json={"full_name": "Dup", "email": "retry@example.com", "password": "Password123!"},
+    )
+    assert verified_dup.status_code == 409
+    assert "log in" in verified_dup.get_json()["message"].lower()
+
+
+def test_old_otp_invalidated_when_new_otp_issued(app, client, monkeypatch):
+    otps = []
+
+    def fake_send(to_email, full_name, otp_code, expires_minutes=5):
+        otps.append(otp_code)
+        return EmailDeliveryResult(delivered=True)
+
+    monkeypatch.setattr("app.services.auth_service.send_verification_otp_email", fake_send)
+
+    client.post(
+        "/api/auth/register",
+        json={"full_name": "Otp Swap", "email": "swap@example.com", "password": "Password123!"},
+    )
+    assert len(otps) == 1
+
+    with app.app_context():
+        u = User.query.filter_by(email="swap@example.com").first()
+        row = EmailOTP.query.filter_by(user_id=u.id, consumed_at=None).first()
+        row.last_sent_at = utcnow() - timedelta(seconds=90)
+        db.session.commit()
+
+    resend = client.post("/api/auth/resend-otp", json={"email": "swap@example.com"})
+    assert resend.status_code == 200
+    assert len(otps) == 2
+
+    # First OTP is now invalidated
+    old_try = client.post("/api/auth/verify-email", json={"email": "swap@example.com", "otp": otps[0]})
+    assert old_try.status_code == 400
+
+    # Latest OTP verifies cleanly
+    new_try = client.post("/api/auth/verify-email", json={"email": "swap@example.com", "otp": otps[1]})
+    assert new_try.status_code == 200
+
+
+def test_concurrent_registration_and_concurrent_resend_safe(app, client, monkeypatch):
+    sent_count = 0
+
+    def fake_send(to_email, full_name, otp_code, expires_minutes=5):
+        nonlocal sent_count
+        sent_count += 1
+        return EmailDeliveryResult(delivered=True)
+
+    monkeypatch.setattr("app.services.auth_service.send_verification_otp_email", fake_send)
+
+    def _register_worker():
+        c = app.test_client()
+        return c.post(
+            "/api/auth/register",
+            json={"full_name": "Race User", "email": "race-reg@example.com", "password": "Password123!"},
+        ).status_code
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        statuses = list(pool.map(lambda _: _register_worker(), range(6)))
+
+    assert all(s in (200, 201) for s in statuses)
+    with app.app_context():
+        assert User.query.filter_by(email="race-reg@example.com").count() == 1
+        u = User.query.filter_by(email="race-reg@example.com").first()
+        row = EmailOTP.query.filter_by(user_id=u.id).order_by(EmailOTP.created_at.desc()).first()
+        row.last_sent_at = utcnow() - timedelta(seconds=90)
+        db.session.commit()
+
+    # Concurrent resend after cooldown: exactly 1 succeeds (200), rest hit 429 cooldown
+    def _resend_worker():
+        c = app.test_client()
+        return c.post("/api/auth/resend-otp", json={"email": "race-reg@example.com"}).status_code
+
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        resend_statuses = list(pool.map(lambda _: _resend_worker(), range(5)))
+
+    assert resend_statuses.count(200) == 1
+    assert resend_statuses.count(429) == 4
+
+
+def test_actual_wire_smtp_delivery_to_mailpit_protocol_server(app, client, monkeypatch):
+    """
+    Actual SMTP wire-protocol delivery test (NO mocking of smtplib or email_service):
+    starts a real asyncio TCP SMTP server implementing Mailpit's unencrypted SMTP flow
+    on an ephemeral localhost port and verifies real OTP delivery during registration.
+    """
+    import local_smtp_sink
+
+    received_raw = []
+    ready = threading.Event()
+    port_holder = {}
+    loop_holder = {}
+
+    async def capture_client(reader, writer):
+        # Capture raw MIME bytes while replying using SMTP protocol
+        writer.write(b"220 localhost Test Mailpit SMTP Ready\r\n")
+        await writer.drain()
+        in_data = False
+        buf = []
+        while True:
+            line = await reader.readline()
+            if not line:
+                break
+            if in_data:
+                if line in (b".\r\n", b".\n"):
+                    in_data = False
+                    received_raw.append(b"".join(buf).decode("utf-8", errors="replace"))
+                    buf.clear()
+                    writer.write(b"250 OK\r\n")
+                    await writer.drain()
+                else:
+                    buf.append(line[1:] if line.startswith(b"..") else line)
+                continue
+            cmd = line.decode("utf-8", errors="replace").strip().upper()
+            if cmd.startswith("EHLO"):
+                writer.write(b"250-localhost\r\n250 SIZE 10485760\r\n")
+            elif cmd == "DATA":
+                in_data = True
+                writer.write(b"354 End data\r\n")
+            elif cmd == "QUIT":
+                writer.write(b"221 Bye\r\n")
+                await writer.drain()
+                break
+            else:
+                writer.write(b"250 OK\r\n")
+            await writer.drain()
+        writer.close()
+
+    def _run_server():
+        async def _serve():
+            srv = await asyncio.start_server(capture_client, "127.0.0.1", 0)
+            port_holder["port"] = srv.sockets[0].getsockname()[1]
+            loop_holder["loop"] = asyncio.get_running_loop()
+            loop_holder["server"] = srv
+            ready.set()
+            try:
+                await srv.serve_forever()
+            except asyncio.CancelledError:
+                pass
+
+        asyncio.run(_serve())
+
+    t = threading.Thread(target=_run_server, daemon=True)
+    t.start()
+    assert ready.wait(timeout=5)
+    assert local_smtp_sink is not None
+
+    try:
+        monkeypatch.setitem(app.config, "SMTP_HOST", "127.0.0.1")
+        monkeypatch.setitem(app.config, "SMTP_PORT", port_holder["port"])
+        monkeypatch.setitem(app.config, "SMTP_USE_TLS", False)
+        monkeypatch.setitem(app.config, "SMTP_USE_SSL", False)
+        monkeypatch.setitem(app.config, "SMTP_USER", "")
+        monkeypatch.setitem(app.config, "SMTP_PASSWORD", "")
+
+        reg = client.post(
+            "/api/auth/register",
+            json={"full_name": "Mailpit Live", "email": "mailpit-live@example.com", "password": "Password123!"},
+        )
+        assert reg.status_code == 201
+        data = reg.get_json()["data"]
+        assert data["email_sent"] is True
+        assert len(received_raw) == 1
+        assert "mailpit-live@example.com" in received_raw[0]
+        assert "verification code" in received_raw[0].lower()
+    finally:
+        loop_holder["loop"].call_soon_threadsafe(loop_holder["server"].close)
+
+
+def test_gmail_config_and_smtp_auth_connection_errors(app, monkeypatch):
+    # Gmail config strips spaces in App Password and normalizes .local From header
+    logged_in = {}
+
+    class FakeSMTP:
+        def __init__(self, host, port, timeout=10):
+            logged_in["host"] = host
+            logged_in["port"] = port
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def ehlo(self):
+            pass
+
+        def starttls(self):
+            logged_in["tls"] = True
+
+        def login(self, user, pw):
+            logged_in["user"] = user
+            logged_in["pw"] = pw
+
+        def send_message(self, msg):
+            logged_in["from"] = msg["From"]
+
+    monkeypatch.setattr(smtplib, "SMTP", FakeSMTP)
+    monkeypatch.setitem(app.config, "SMTP_HOST", "smtp.gmail.com")
+    monkeypatch.setitem(app.config, "SMTP_PORT", 587)
+    monkeypatch.setitem(app.config, "SMTP_USE_TLS", True)
+    monkeypatch.setitem(app.config, "SMTP_USE_SSL", False)
+    monkeypatch.setitem(app.config, "SMTP_USER", "seatsure.sender@gmail.com")
+    monkeypatch.setitem(app.config, "SMTP_PASSWORD", "wxyz qrst uvmn opqr")
+    monkeypatch.setitem(app.config, "SMTP_FROM_EMAIL", "no-reply@seatsure.local")
+    with app.app_context():
+        ok = send_verification_otp_email("u@example.com", "User", "654321", 5)
+        assert ok.delivered is True
+        assert logged_in["tls"] is True
+        assert logged_in["pw"] == "wxyzqrstuvmnopqr"
+        assert "seatsure.sender@gmail.com" in logged_in["from"]
+
+    # Auth failure returns delivered=False cleanly without leaking password
+    class AuthFailSMTP(FakeSMTP):
+        def login(self, user, pw):
+            raise smtplib.SMTPAuthenticationError(535, b"Username and Password not accepted")
+
+    monkeypatch.setattr(smtplib, "SMTP", AuthFailSMTP)
+    with app.app_context():
+        res = send_verification_otp_email("u@example.com", "User", "654321", 5)
+        assert res.delivered is False
+        assert "535" in (res.error or "")
+        assert "wxyzqrstuvmnopqr" not in (res.error or "")
+
+    # Connection failure returns delivered=False cleanly
+    def conn_refused(*args, **kwargs):
+        raise ConnectionRefusedError("Connection refused")
+
+    monkeypatch.setattr(smtplib, "SMTP", conn_refused)
+    with app.app_context():
+        res2 = send_verification_otp_email("u@example.com", "User", "654321", 5)
+        assert res2.delivered is False
+        assert "Connection refused" in (res2.error or "")

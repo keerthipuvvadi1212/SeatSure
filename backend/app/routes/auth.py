@@ -20,12 +20,13 @@ auth_bp = Blueprint("auth", __name__, url_prefix="/api/auth")
 def register():
     payload = request.get_json(silent=True)
     result = register_user(payload)
-    msg = (
+    status_code = 201 if result.get("created_new", True) else 200
+    msg = result.get("message") or (
         "Account registered. A 6-digit verification code has been sent to your email."
         if result.get("email_sent")
-        else "Account registered, but verification email could not be delivered via SMTP."
+        else "We couldn't send your verification code. Please try again."
     )
-    return success_response(result, message=msg, status_code=201)
+    return success_response(result, message=msg, status_code=status_code)
 
 
 @auth_bp.post("/verify-email")
