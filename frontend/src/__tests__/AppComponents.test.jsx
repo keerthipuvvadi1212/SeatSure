@@ -7,6 +7,15 @@ import NotFoundPage from "../pages/NotFoundPage";
 import EventSeatMap from "../components/selectors/EventSeatMap";
 import ComputeClusterSelector from "../components/selectors/ComputeClusterSelector";
 import EvStationSelector from "../components/selectors/EvStationSelector";
+import MainLayout from "../layouts/MainLayout";
+import UserDashboardPage from "../pages/UserDashboardPage";
+import { AuthContext } from "../context/AuthContext";
+import { ToastProvider } from "../context/ToastContext";
+import { bookingService } from "../services/bookingService";
+import { holdService } from "../services/holdService";
+import { reservationService } from "../services/reservationService";
+import { domainService } from "../services/domainService";
+import { innovationService } from "../services/innovationService";
 import { formatCountdown } from "../utils/formatters";
 import { getDomainMeta } from "../utils/domainMeta";
 
@@ -209,5 +218,83 @@ describe("Interactive Domain Selectors", () => {
     expect(p4Btn).toHaveAttribute("data-port-status", "reserved");
     p1Btn.click();
     expect(onSelectPort).toHaveBeenCalledWith("u1");
+  });
+});
+
+describe("Navigation and Dashboard Recommendation UI", () => {
+  it("renders Domains and Resources in top navigation without duplicate Events item", () => {
+    render(
+      <ToastProvider>
+        <AuthContext.Provider
+          value={{
+            user: null,
+            canonicalRole: "consumer",
+            isAuthenticated: false,
+            isProvider: false,
+            isAdmin: false,
+            logout: vi.fn(),
+          }}
+        >
+          <MemoryRouter>
+            <MainLayout />
+          </MemoryRouter>
+        </AuthContext.Provider>
+      </ToastProvider>
+    );
+
+    expect(screen.getByRole("link", { name: /^Domains$/i })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /^Resources$/i })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /^Events$/i })).not.toBeInTheDocument();
+  });
+
+  it("renders Dashboard recommendation cards without numerical Score labels", async () => {
+    vi.spyOn(reservationService, "listHolds").mockResolvedValue([]);
+    vi.spyOn(reservationService, "listMy").mockResolvedValue([]);
+    vi.spyOn(holdService, "list").mockResolvedValue([]);
+    vi.spyOn(bookingService, "listMy").mockResolvedValue([]);
+    vi.spyOn(domainService, "list").mockResolvedValue([]);
+    vi.spyOn(innovationService, "listMyWaitlist").mockResolvedValue([]);
+    vi.spyOn(innovationService, "listMyGroups").mockResolvedValue([]);
+    vi.spyOn(innovationService, "getRecommendations").mockResolvedValue({
+      methodology: "Rule-based scoring",
+      recommendations: [
+        {
+          score: 80,
+          reasons: ["High live availability (90% open)"],
+          resource: {
+            id: "rec-1",
+            domain_slug: "ev_charging",
+            title: "Central Fast-Charge Hub",
+            location: "Bengaluru",
+            unit_count: 4,
+          },
+        },
+      ],
+    });
+
+    render(
+      <ToastProvider>
+        <AuthContext.Provider
+          value={{
+            user: { full_name: "Tester", email: "t@example.com" },
+            canonicalRole: "consumer",
+            isAuthenticated: true,
+            isProvider: false,
+            isAdmin: false,
+            logout: vi.fn(),
+          }}
+        >
+          <MemoryRouter>
+            <UserDashboardPage />
+          </MemoryRouter>
+        </AuthContext.Provider>
+      </ToastProvider>
+    );
+
+    expect(await screen.findByText("Central Fast-Charge Hub")).toBeInTheDocument();
+    expect(screen.getByText("Bengaluru")).toBeInTheDocument();
+    expect(screen.getByText(/4 unit\(s\)/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Score\s*80/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Score/i)).not.toBeInTheDocument();
   });
 });

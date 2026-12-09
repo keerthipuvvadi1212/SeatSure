@@ -218,17 +218,29 @@ export default function UserDashboardPage() {
             {recommendations.slice(0, 3).map((rec) => {
               const resObj = rec.resource || rec;
               const meta = getDomainMeta(resObj.domain_slug);
+              const availLabel =
+                resObj.availability?.remaining_capacity != null
+                  ? `${resObj.availability.remaining_capacity} open`
+                  : resObj.details?.remaining_gpu_count != null
+                  ? `${resObj.details.remaining_gpu_count} GPUs free`
+                  : resObj.unit_count > 0
+                  ? `${resObj.unit_count} unit(s)`
+                  : null;
               return (
                 <Link
                   key={resObj.id}
                   to={`/resources/${resObj.id}`}
                   className="rounded-xl border border-indigo-100 bg-white/80 p-4 transition hover:border-indigo-300 hover:shadow-md"
                 >
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${meta.badgeClass}`}>
                       {meta.shortLabel}
                     </span>
-                    <span className="text-[11px] font-bold text-indigo-600">Score {rec.score}</span>
+                    {availLabel && (
+                      <span className="text-[11px] font-semibold text-emerald-700">
+                        {availLabel}
+                      </span>
+                    )}
                   </div>
                   <p className="mt-2 text-sm font-bold text-navy-900">{resObj.title}</p>
                   <p className="text-xs text-slate-500">{resObj.location}</p>

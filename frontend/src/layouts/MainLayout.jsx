@@ -2,7 +2,6 @@ import { useState } from "react";
 import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
 import {
   Ticket,
-  CalendarDays,
   LayoutDashboard,
   BookmarkCheck,
   Briefcase,
@@ -59,10 +58,6 @@ export default function MainLayout() {
             <NavLink to="/resources" className={navLinkClass}>
               <Layers className="h-4 w-4" />
               Resources
-            </NavLink>
-            <NavLink to="/events" className={navLinkClass}>
-              <CalendarDays className="h-4 w-4" />
-              Events
             </NavLink>
             {isAuthenticated && (
               <>
@@ -162,10 +157,6 @@ export default function MainLayout() {
                 <Layers className="h-4 w-4" />
                 Resources
               </NavLink>
-              <NavLink to="/events" className={navLinkClass} onClick={() => setMobileOpen(false)}>
-                <CalendarDays className="h-4 w-4" />
-                Events
-              </NavLink>
               {isAuthenticated && (
                 <>
                   <NavLink to="/dashboard" className={navLinkClass} onClick={() => setMobileOpen(false)}>
@@ -255,9 +246,6 @@ export default function MainLayout() {
             </Link>
             <Link to="/resources" className="hover:text-white transition">
               Browse Resources
-            </Link>
-            <Link to="/events" className="hover:text-white transition">
-              Events
             </Link>
             <span className="text-indigo-300">PostgreSQL Row Locking • ACID Enforced</span>
           </div>
