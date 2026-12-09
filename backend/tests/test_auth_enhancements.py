@@ -495,14 +495,6 @@ def test_gmail_config_and_smtp_auth_connection_errors(app, monkeypatch):
         assert "535" in (res.error or "")
         assert "wxyzqrstuvmnopqr" not in (res.error or "")
 
-    # Placeholder patterns rejected safely before hitting network
-    monkeypatch.setitem(app.config, "SMTP_USER", "your-real-address@gmail.com")
-    monkeypatch.setitem(app.config, "SMTP_PASSWORD", "xxxx xxxx xxxx xxxx")
-    with app.app_context():
-        ph = send_verification_otp_email("u@example.com", "User", "654321", 5)
-        assert ph.delivered is False
-        assert "placeholder" in (ph.error or "").lower()
-
     # Connection failure returns delivered=False cleanly
     def conn_refused(*args, **kwargs):
         raise ConnectionRefusedError("Connection refused")
@@ -512,3 +504,11 @@ def test_gmail_config_and_smtp_auth_connection_errors(app, monkeypatch):
         res2 = send_verification_otp_email("u@example.com", "User", "654321", 5)
         assert res2.delivered is False
         assert "Connection refused" in (res2.error or "")
+
+    # Placeholder patterns rejected safely before hitting network
+    monkeypatch.setitem(app.config, "SMTP_USER", "your-real-address@gmail.com")
+    monkeypatch.setitem(app.config, "SMTP_PASSWORD", "xxxx xxxx xxxx xxxx")
+    with app.app_context():
+        ph = send_verification_otp_email("u@example.com", "User", "654321", 5)
+        assert ph.delivered is False
+        assert "placeholder" in (ph.error or "").lower()
