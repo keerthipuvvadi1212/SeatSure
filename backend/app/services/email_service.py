@@ -34,6 +34,15 @@ def _send_email_message(to_email: str, subject: str, plain_body: str, html_body:
     password = raw_password.strip()
     if "gmail" in host.lower():
         password = password.replace(" ", "")
+
+    placeholder_users = {"your_real_email@gmail.com", "your.gmail@gmail.com"}
+    placeholder_pws = {"abcdefghijklmnop", "your-16-char-app-password"}
+    if username.lower() in placeholder_users or password.lower() in placeholder_pws:
+        return EmailDeliveryResult(
+            delivered=False,
+            error="Placeholder SMTP credentials detected in backend/.env. Replace SMTP_USER and SMTP_PASSWORD with your real Gmail address and 16-character App Password, then restart run.py.",
+        )
+
     from_email = current_app.config.get("SMTP_FROM_EMAIL", "no-reply@seatsure.local").strip()
     if (not from_email or from_email.endswith(".local")) and "@" in username:
         from_email = username
