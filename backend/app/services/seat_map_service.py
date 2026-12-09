@@ -1,14 +1,16 @@
 import math
 import uuid
-from sqlalchemy import select
+from sqlalchemy import func, select
 from app.extensions import db
 from app.models.booking import Booking
-from app.models.domain import Resource
+from app.models.domain import Resource, ResourceAvailability
 from app.models.event import Event
 from app.models.hold import Hold
 from app.models.reservation import Reservation, ResourceHold
 from app.services.expiration_service import expire_stale_holds_for_event
+from app.services.reservation_engine.expiration_engine import expire_stale_resource_holds
 from app.utils.errors import AppError
+from app.utils.time import to_iso_utc, utcnow
 
 
 def _row_name(idx: int) -> str:
@@ -61,12 +63,17 @@ def build_seat_catalog(capacity: int) -> list[dict]:
     return seats
 
 
-def get_claimed_seat_sets_in_tx(event_id: uuid.UUID) -> tuple[set[str], set[str]]:
+def get_claimed_seat_sets_in_tx(event_id: uuid.UUID, now=None) -> tuple[set[str], set[str]]:
+    current_time = now or utcnow()
     held_seats: set[str] = set()
     booked_seats: set[str] = set()
 
     active_holds = db.session.execute(
-        select(Hold.seat_labels).where(Hold.event_id == event_id, Hold.status == "active")
+        select(Hold.seat_labels).where(
+            Hold.event_id == event_id,
+            Hold.status == "active",
+            Hold.expires_at > current_time,
+        )
     ).scalars().all()
     for labels in active_holds:
         if isinstance(labels, list):
@@ -85,7 +92,9 @@ def get_claimed_seat_sets_in_tx(event_id: uuid.UUID) -> tuple[set[str], set[str]
     if linked_res is not None:
         r_holds = db.session.execute(
             select(ResourceHold.metadata_json).where(
-                ResourceHold.resource_id == linked_res, ResourceHold.status == "active"
+                ResourceHold.resource_id == linked_res,
+                ResourceHold.status == "active",
+                ResourceHold.expires_at > current_time,
             )
         ).scalars().all()
         for meta in r_holds:
@@ -94,7 +103,8 @@ def get_claimed_seat_sets_in_tx(event_id: uuid.UUID) -> tuple[set[str], set[str]
 
         r_resv = db.session.execute(
             select(Reservation.metadata_json).where(
-                Reservation.resource_id == linked_res, Reservation.status == "confirmed"
+                Reservation.resource_id == linked_res,
+                Reservation.status == "confirmed",
             )
         ).scalars().all()
         for meta in r_resv:
@@ -102,6 +112,18 @@ def get_claimed_seat_sets_in_tx(event_id: uuid.UUID) -> tuple[set[str], set[str]
                 booked_seats.update(str(s).upper() for s in meta["seat_labels"])
 
     return held_seats, booked_seats
+
+
+def auto_pick_available_seats_in_tx(event_id: uuid.UUID, capacity: int, quantity: int, now=None) -> list[str]:
+    """Select the next `quantity` available seat labels deterministically inside a locked transaction."""
+    held_seats, booked_seats = get_claimed_seat_sets_in_tx(event_id, now=now)
+    taken = held_seats | booked_seats
+    picked = [
+        seat["label"]
+        for seat in build_seat_catalog(capacity)
+        if seat["label"] not in taken
+    ][:quantity]
+    return picked
 
 
 def validate_seat_labels_in_tx(
@@ -143,13 +165,56 @@ def validate_seat_labels_in_tx(
 
 
 def get_event_seat_map(event_id: uuid.UUID) -> dict:
+    # Lazily expire both legacy event holds AND multi-domain resource holds before computing state
     expire_stale_holds_for_event(event_id)
+    linked_res_id = db.session.execute(
+        select(Resource.id).where(Resource.legacy_event_id == event_id)
+    ).scalar_one_or_none()
+    if linked_res_id is not None:
+        expire_stale_resource_holds(linked_res_id)
+
     event = db.session.get(Event, event_id)
     if event is None:
         raise AppError("Event not found", status_code=404, code="EVENT_NOT_FOUND")
 
-    held_seats, booked_seats = get_claimed_seat_sets_in_tx(event_id)
-    catalog = build_seat_catalog(event.capacity)
+    now = utcnow()
+    held_seats, booked_seats = get_claimed_seat_sets_in_tx(event_id, now=now)
+
+    # Compute exact database sums across active non-expired holds & confirmed bookings/reservations
+    legacy_held_qty = db.session.execute(
+        select(func.coalesce(func.sum(Hold.quantity), 0)).where(
+            Hold.event_id == event_id, Hold.status == "active", Hold.expires_at > now
+        )
+    ).scalar_one()
+    legacy_booked_qty = db.session.execute(
+        select(func.coalesce(func.sum(Booking.quantity), 0)).where(
+            Booking.event_id == event_id, Booking.status == "confirmed"
+        )
+    ).scalar_one()
+
+    res_held_qty = 0
+    res_booked_qty = 0
+    if linked_res_id is not None:
+        res_held_qty = db.session.execute(
+            select(func.coalesce(func.sum(ResourceHold.quantity), 0)).where(
+                ResourceHold.resource_id == linked_res_id,
+                ResourceHold.status == "active",
+                ResourceHold.expires_at > now,
+            )
+        ).scalar_one()
+        res_booked_qty = db.session.execute(
+            select(func.coalesce(func.sum(Reservation.quantity), 0)).where(
+                Reservation.resource_id == linked_res_id,
+                Reservation.status == "confirmed",
+            )
+        ).scalar_one()
+
+    total_seats = int(event.capacity)
+    held_count = int(legacy_held_qty) + int(res_held_qty)
+    booked_count = int(legacy_booked_qty) + int(res_booked_qty)
+    available_count = max(0, total_seats - held_count - booked_count)
+
+    catalog = build_seat_catalog(total_seats)
     for seat in catalog:
         if seat["label"] in booked_seats:
             seat["state"] = "booked"
@@ -160,7 +225,15 @@ def get_event_seat_map(event_id: uuid.UUID) -> dict:
 
     return {
         "event_id": str(event.id),
-        "capacity": event.capacity,
-        "remaining_seats": event.remaining_seats,
+        "capacity": total_seats,
+        "remaining_seats": available_count,
+        "summary": {
+            "total_seats": total_seats,
+            "available_seats": available_count,
+            "held_seats": held_count,
+            "booked_seats": booked_count,
+            "remaining_seats": available_count,
+            "checked_at": to_iso_utc(now),
+        },
         "seats": catalog,
     }

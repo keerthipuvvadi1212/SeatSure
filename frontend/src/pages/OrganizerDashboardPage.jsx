@@ -43,6 +43,8 @@ export default function OrganizerDashboardPage() {
   });
   const [savingEdit, setSavingEdit] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
+  const [deleteTargetEvent, setDeleteTargetEvent] = useState(null);
+  const [deleteEventError, setDeleteEventError] = useState("");
 
   const loadDashboard = useCallback(async () => {
     try {
@@ -124,14 +126,22 @@ export default function OrganizerDashboardPage() {
     }
   };
 
-  const handleDelete = async (eventId) => {
-    setDeletingId(eventId);
+  const handleDelete = async () => {
+    if (!deleteTargetEvent || deletingId) return;
+    setDeletingId(deleteTargetEvent.id);
+    setDeleteEventError("");
     try {
-      await eventService.remove(eventId);
-      toast.info("Event deleted.");
+      await eventService.remove(deleteTargetEvent.id);
+      const removedId = deleteTargetEvent.id;
+      const removedName = deleteTargetEvent.name;
+      setEvents((prev) => prev.filter((item) => item.id !== removedId));
+      setDeleteTargetEvent(null);
+      toast.success(`Event "${removedName}" deleted.`);
       await loadDashboard();
     } catch (err) {
-      toast.error(extractErrorMessage(err, "Cannot delete event."));
+      const msg = extractErrorMessage(err, "Cannot delete event.");
+      setDeleteEventError(msg);
+      toast.error(msg);
     } finally {
       setDeletingId(null);
     }
@@ -335,7 +345,10 @@ export default function OrganizerDashboardPage() {
                         <button
                           type="button"
                           disabled={deletingId === ev.id}
-                          onClick={() => handleDelete(ev.id)}
+                          onClick={() => {
+                            setDeleteEventError("");
+                            setDeleteTargetEvent(ev);
+                          }}
                           className="rounded-lg border border-rose-200 p-1.5 text-rose-600 hover:bg-rose-50 disabled:opacity-50"
                           aria-label={`Delete ${ev.name}`}
                         >
@@ -436,6 +449,39 @@ export default function OrganizerDashboardPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {deleteTargetEvent && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-navy-900/50 px-4">
+          <div className="w-full max-w-md rounded-2xl border border-rose-200 bg-white p-6 shadow-xl">
+            <h3 className="text-lg font-bold text-navy-900">Delete Event</h3>
+            <p className="mt-1 text-sm text-slate-600">
+              Are you sure you want to delete <strong className="text-navy-900">{deleteTargetEvent.name}</strong>?
+            </p>
+            {deleteEventError && (
+              <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs font-medium text-rose-800">
+                {deleteEventError}
+              </div>
+            )}
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={Boolean(deletingId)}
+                onClick={() => setDeleteTargetEvent(null)}
+                className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(deletingId)}
+                onClick={handleDelete}
+                className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-60"
+              >
+                {deletingId ? "Deleting..." : "Confirm Delete"}
+              </button>
+            </div>
           </div>
         </div>
       )}

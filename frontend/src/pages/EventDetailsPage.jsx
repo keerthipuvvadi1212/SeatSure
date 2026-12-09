@@ -81,6 +81,10 @@ export default function EventDetailsPage() {
 
   useEffect(() => {
     loadEventAndHold(false);
+    const interval = setInterval(() => {
+      loadEventAndHold(true);
+    }, 5000);
+    return () => clearInterval(interval);
   }, [loadEventAndHold]);
 
   const handleSeatSelectionChange = (nextSeats) => {

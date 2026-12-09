@@ -60,6 +60,9 @@ export default function ProviderDashboardPage() {
     units: [],
   });
   const [savingEdit, setSavingEdit] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
 
   // QR Check-In state
   const [qrInput, setQrInput] = useState("");
@@ -142,13 +145,36 @@ export default function ProviderDashboardPage() {
     }
   };
 
-  const handleDelete = async (resId) => {
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget || deleting) return;
+    setDeleting(true);
+    setDeleteError("");
     try {
-      await resourceService.remove(resId);
-      toast.info("Resource deleted.");
+      await resourceService.remove(deleteTarget.id);
+      const removedId = deleteTarget.id;
+      const removedTitle = deleteTarget.title;
+      setResources((prev) => prev.filter((r) => r.id !== removedId));
+      setSummary((prev) =>
+        prev
+          ? {
+              ...prev,
+              total_resources: Math.max(0, (prev.total_resources ?? 1) - 1),
+              active_resources:
+                deleteTarget.status === "active"
+                  ? Math.max(0, (prev.active_resources ?? 1) - 1)
+                  : prev.active_resources,
+            }
+          : prev
+      );
+      setDeleteTarget(null);
+      toast.success(`"${removedTitle}" was deleted successfully.`);
       await loadData();
     } catch (err) {
-      toast.error(extractErrorMessage(err, "Cannot delete resource."));
+      const msg = extractErrorMessage(err, "Cannot delete resource.");
+      setDeleteError(msg);
+      toast.error(msg);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -436,7 +462,10 @@ export default function ProviderDashboardPage() {
                           </button>
                           <button
                             type="button"
-                            onClick={() => handleDelete(res.id)}
+                            onClick={() => {
+                              setDeleteError("");
+                              setDeleteTarget(res);
+                            }}
                             className="rounded-lg border border-rose-200 p-1.5 text-rose-600 hover:bg-rose-50"
                             aria-label={`Delete ${res.title}`}
                           >
@@ -855,6 +884,57 @@ export default function ProviderDashboardPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-navy-950/50 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-2xl border border-rose-200 bg-white p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-bold text-navy-900">Delete Resource</h2>
+                <p className="mt-1 text-sm text-slate-600">
+                  Are you sure you want to permanently delete{" "}
+                  <strong className="text-navy-900">{deleteTarget.title}</strong>?
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setDeleteTarget(null)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 disabled:opacity-50"
+                aria-label="Close delete confirmation"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <p className="mt-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+              Location: {deleteTarget.location}. Resources with active temporary holds or confirmed/historical reservations cannot be deleted to preserve audit records.
+            </p>
+            {deleteError && (
+              <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs font-medium text-rose-800">
+                {deleteError}
+              </div>
+            )}
+            <div className="mt-5 flex justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setDeleteTarget(null)}
+                className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={handleConfirmDelete}
+                className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-rose-700 disabled:opacity-60"
+              >
+                {deleting ? "Deleting..." : "Confirm Delete"}
+              </button>
+            </div>
           </div>
         </div>
       )}

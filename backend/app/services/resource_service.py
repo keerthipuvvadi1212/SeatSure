@@ -1,7 +1,9 @@
 import uuid
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, or_, select
+from sqlalchemy.exc import IntegrityError
 from app.extensions import db
 from app.middleware.auth import require_approved_provider
+from app.models.booking import Booking
 from app.models.domain import DomainCategory, Resource, ResourceAvailability, ResourceUnit
 from app.models.domain_details import (
     ComputeResourceDetail,
@@ -12,10 +14,13 @@ from app.models.domain_details import (
     WarehouseDockDetail,
 )
 from app.models.event import Event
+from app.models.hold import Hold
+from app.models.innovations import GroupParticipant, GroupReservation, WaitlistEntry
 from app.models.reservation import Reservation, ResourceAllocation, ResourceHold
 from app.models.user import User
 from app.services.audit_service import record_audit_log
 from app.services.domain_service import get_domain_by_slug
+from app.services.expiration_service import expire_stale_holds_for_event_in_tx
 from app.services.reservation_engine.expiration_engine import (
     expire_stale_resource_holds_in_tx,
     sweep_all_expired_holds,
@@ -507,32 +512,110 @@ def delete_resource(provider_user: User, resource_id: uuid.UUID) -> None:
             raise AppError("You can only delete your own resources", status_code=403, code="FORBIDDEN")
 
         expire_stale_resource_holds_in_tx(resource)
+        legacy_event = None
+        if resource.legacy_event_id:
+            legacy_event = (
+                db.session.execute(
+                    select(Event)
+                    .where(Event.id == resource.legacy_event_id)
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+                .scalar_one_or_none()
+            )
+            if legacy_event is not None:
+                expire_stale_holds_for_event_in_tx(legacy_event)
 
         active_holds = db.session.execute(
             select(func.count(ResourceHold.id)).where(
                 ResourceHold.resource_id == resource.id, ResourceHold.status == "active"
             )
         ).scalar_one()
-        if active_holds > 0:
+        legacy_active_holds = 0
+        if legacy_event is not None:
+            legacy_active_holds = db.session.execute(
+                select(func.count(Hold.id)).where(
+                    Hold.event_id == legacy_event.id, Hold.status == "active"
+                )
+            ).scalar_one()
+        if active_holds > 0 or legacy_active_holds > 0:
             db.session.rollback()
-            raise AppError("Cannot delete resource with active holds", status_code=409, code="RESOURCE_HAS_ACTIVE_HOLDS")
+            raise AppError(
+                "Cannot delete resource while active temporary holds exist. Wait for holds to expire or release them first.",
+                status_code=409,
+                code="RESOURCE_HAS_ACTIVE_HOLDS",
+            )
+
+        confirmed_res_count = db.session.execute(
+            select(func.count(Reservation.id)).where(
+                Reservation.resource_id == resource.id, Reservation.status == "confirmed"
+            )
+        ).scalar_one()
+        legacy_confirmed_count = 0
+        if legacy_event is not None:
+            legacy_confirmed_count = db.session.execute(
+                select(func.count(Booking.id)).where(
+                    Booking.event_id == legacy_event.id, Booking.status == "confirmed"
+                )
+            ).scalar_one()
+        if confirmed_res_count > 0 or legacy_confirmed_count > 0:
+            db.session.rollback()
+            raise AppError(
+                "Cannot delete resource with confirmed reservations. Cancel or complete active reservations first.",
+                status_code=409,
+                code="RESOURCE_HAS_CONFIRMED_RESERVATIONS",
+            )
 
         res_count = db.session.execute(
             select(func.count(Reservation.id)).where(Reservation.resource_id == resource.id)
         ).scalar_one()
-        if res_count > 0:
+        legacy_booking_count = 0
+        if legacy_event is not None:
+            legacy_booking_count = db.session.execute(
+                select(func.count(Booking.id)).where(Booking.event_id == legacy_event.id)
+            ).scalar_one()
+        if res_count > 0 or legacy_booking_count > 0:
             db.session.rollback()
             raise AppError(
-                "Cannot delete resource with existing reservation history",
+                "Cannot delete resource with existing reservation history. Set status to Maintenance or Inactive instead.",
                 status_code=409,
                 code="RESOURCE_HAS_RESERVATIONS",
             )
 
+        # Clean up non-blocking dependent records safely before deleting Resource (holds have ondelete=RESTRICT)
+        db.session.execute(delete(WaitlistEntry).where(WaitlistEntry.resource_id == resource.id))
+        group_ids = (
+            db.session.execute(select(GroupReservation.id).where(GroupReservation.resource_id == resource.id))
+            .scalars()
+            .all()
+        )
+        if group_ids:
+            db.session.execute(delete(GroupParticipant).where(GroupParticipant.group_id.in_(group_ids)))
+            db.session.execute(delete(GroupReservation).where(GroupReservation.id.in_(group_ids)))
+
+        db.session.execute(delete(ResourceAllocation).where(ResourceAllocation.resource_id == resource.id))
+        db.session.execute(delete(ResourceHold).where(ResourceHold.resource_id == resource.id))
+
+        if legacy_event is not None:
+            legacy_id = legacy_event.id
+            resource.legacy_event_id = None
+            db.session.flush()
+            db.session.execute(delete(Hold).where(Hold.event_id == legacy_id))
+            db.session.delete(legacy_event)
+
+        title = resource.title
         db.session.delete(resource)
-        record_audit_log(provider_user.id, "resource.deleted", "resource", resource_id, {})
+        record_audit_log(provider_user.id, "resource.deleted", "resource", resource_id, {"title": title})
         db.session.commit()
     except AppError:
         raise
+    except IntegrityError:
+        db.session.rollback()
+        raise AppError(
+            "Cannot delete resource because dependent reservation records still reference it.",
+            status_code=409,
+            code="RESOURCE_DELETE_CONFLICT",
+        )
     except Exception:
         db.session.rollback()
         raise

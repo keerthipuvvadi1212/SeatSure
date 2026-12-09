@@ -23,6 +23,27 @@ export default function EventSeatMap({
 
   const seats = seatMap?.seats || [];
 
+  const seatCounts = useMemo(() => {
+    if (seatMap?.summary && typeof seatMap.summary.total_seats === "number") {
+      return seatMap.summary;
+    }
+    const derivedHeld = seats.filter((s) => s.state === "held").length;
+    const derivedBooked = seats.filter((s) => s.state === "booked").length;
+    const total = Number(seatMap?.capacity ?? seats.length ?? 0);
+    const avail =
+      seatMap?.remaining_seats != null
+        ? Number(seatMap.remaining_seats)
+        : Math.max(0, total - derivedHeld - derivedBooked);
+    return {
+      total_seats: total,
+      available_seats: avail,
+      held_seats: derivedHeld,
+      booked_seats: derivedBooked,
+      remaining_seats: avail,
+      checked_at: null,
+    };
+  }, [seatMap, seats]);
+
   const filteredSeatSet = useMemo(() => {
     const matchIds = new Set();
     for (const s of seats) {
@@ -77,6 +98,29 @@ export default function EventSeatMap({
 
   return (
     <div className="space-y-4">
+      {/* Real-time Availability Summary Cards */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <div className="rounded-xl border border-slate-200 bg-slate-50/90 p-3">
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Total Seats</p>
+          <p className="mt-1 text-2xl font-extrabold text-navy-900">{seatCounts.total_seats}</p>
+        </div>
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 p-3">
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-emerald-700">Available</p>
+          <p className="mt-1 text-2xl font-extrabold text-emerald-700">{seatCounts.available_seats}</p>
+          <p className="text-[10px] font-medium text-emerald-800/80">Remaining for hold</p>
+        </div>
+        <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-3">
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-amber-800">Temporarily Held</p>
+          <p className="mt-1 text-2xl font-extrabold text-amber-700">{seatCounts.held_seats}</p>
+          <p className="text-[10px] font-medium text-amber-800/80">120s active holds</p>
+        </div>
+        <div className="rounded-xl border border-rose-200 bg-rose-50/80 p-3">
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-rose-700">Booked</p>
+          <p className="mt-1 text-2xl font-extrabold text-rose-700">{seatCounts.booked_seats}</p>
+          <p className="text-[10px] font-medium text-rose-800/80">Confirmed seats</p>
+        </div>
+      </div>
+
       {/* Preferences & filters */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-100 bg-indigo-50/50 p-3">
         <div className="flex flex-wrap gap-1.5">
@@ -164,10 +208,10 @@ export default function EventSeatMap({
                       "border-indigo-600 bg-indigo-600 text-white shadow-sm ring-2 ring-indigo-300";
                   } else if (isHeld) {
                     styleClass =
-                      "border-amber-300 bg-amber-100 text-amber-800 cursor-not-allowed opacity-85";
+                      "border-amber-300 bg-amber-100 text-amber-800 cursor-not-allowed opacity-90";
                   } else if (!isAvailable) {
                     styleClass =
-                      "border-slate-200 bg-slate-200 text-slate-400 cursor-not-allowed line-through";
+                      "border-rose-300 bg-rose-50 text-rose-700 cursor-not-allowed line-through opacity-85";
                   } else if (seat.is_premium) {
                     styleClass =
                       "border-violet-300 bg-violet-50 text-violet-900 hover:border-indigo-600";
@@ -223,8 +267,13 @@ export default function EventSeatMap({
             <span className="h-3 w-3 rounded border border-amber-400 bg-amber-100" /> Held
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="h-3 w-3 rounded bg-slate-200" /> Booked
+            <span className="h-3 w-3 rounded border border-rose-300 bg-rose-100" /> Booked
           </span>
+          {seatCounts.checked_at && (
+            <span className="text-[10px] text-slate-400">
+              • Synced {new Date(seatCounts.checked_at).toLocaleTimeString()}
+            </span>
+          )}
         </div>
         <div className="flex items-center gap-2 font-semibold text-navy-900">
           <Armchair className="h-3.5 w-3.5 text-indigo-600" />

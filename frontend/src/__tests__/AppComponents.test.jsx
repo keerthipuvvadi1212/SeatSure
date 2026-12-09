@@ -16,6 +16,7 @@ import { bookingService } from "../services/bookingService";
 import { holdService } from "../services/holdService";
 import { providerService } from "../services/providerService";
 import { reservationService } from "../services/reservationService";
+import { resourceService } from "../services/resourceService";
 import { domainService } from "../services/domainService";
 import { innovationService } from "../services/innovationService";
 import { formatCountdown } from "../utils/formatters";
@@ -519,5 +520,88 @@ describe("Navigation and Dashboard Recommendation UI", () => {
     expect(screen.getByText("Pending Approvals")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Enable Consumer Role/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Edit Smart EV Fast Charging Station/i })).toBeInTheDocument();
+  });
+
+  it("renders EventSeatMap real-time summary cards and ProviderDashboardPage delete confirmation flow", async () => {
+    const seatMapWithSummary = {
+      capacity: 150,
+      remaining_seats: 120,
+      summary: {
+        total_seats: 150,
+        available_seats: 120,
+        held_seats: 10,
+        booked_seats: 20,
+        remaining_seats: 120,
+      },
+      seats: [
+        { label: "A1", row: "A", number: 1, zone: "front", is_aisle: true, is_premium: true, is_accessible: true, state: "available" },
+        { label: "A2", row: "A", number: 2, zone: "front", is_aisle: false, is_premium: true, is_accessible: false, state: "held" },
+        { label: "A3", row: "A", number: 3, zone: "front", is_aisle: true, is_premium: false, is_accessible: false, state: "booked" },
+      ],
+    };
+
+    const { unmount } = render(
+      <EventSeatMap seatMap={seatMapWithSummary} selectedSeats={[]} onChangeSelectedSeats={vi.fn()} />
+    );
+    expect(screen.getByText("Total Seats")).toBeInTheDocument();
+    expect(screen.getByText("150")).toBeInTheDocument();
+    expect(screen.getByText("120")).toBeInTheDocument();
+    expect(screen.getByText("10")).toBeInTheDocument();
+    expect(screen.getByText("20")).toBeInTheDocument();
+    unmount();
+
+    const removeSpy = vi.spyOn(resourceService, "remove").mockResolvedValue({ success: true });
+    vi.spyOn(providerService, "getDashboard").mockResolvedValue({
+      provider: { id: "prov-1", organization_name: "GridVolt Hub", status: "approved" },
+      summary: { total_resources: 1, active_resources: 1, active_holds: 0, confirmed_reservations: 0 },
+      resources: [
+        {
+          id: "res-del-1",
+          title: "Sunset Conference Hall",
+          location: "Delhi",
+          domain_slug: "event_booking",
+          status: "active",
+          unit_count: 0,
+          reconciliation: { reconciled: true },
+          units: [],
+        },
+      ],
+    });
+    vi.spyOn(providerService, "getReservations").mockResolvedValue([]);
+    vi.spyOn(innovationService, "getDemandAnalytics").mockResolvedValue(null);
+    vi.spyOn(innovationService, "getGreenAnalytics").mockResolvedValue(null);
+
+    render(
+      <ToastProvider>
+        <AuthContext.Provider
+          value={{
+            user: { full_name: "Provider", email: "p@example.com" },
+            canonicalRole: "provider",
+            assignedRoles: ["PROVIDER"],
+            activeMode: "PROVIDER",
+            isDualRole: false,
+            hasConsumerRole: false,
+            hasProviderRole: true,
+            isAuthenticated: true,
+            isProvider: true,
+            isAdmin: false,
+            logout: vi.fn(),
+          }}
+        >
+          <MemoryRouter>
+            <ProviderDashboardPage />
+          </MemoryRouter>
+        </AuthContext.Provider>
+      </ToastProvider>
+    );
+
+    const delBtn = await screen.findByRole("button", { name: /Delete Sunset Conference Hall/i });
+    delBtn.click();
+
+    expect(await screen.findByText(/Delete Resource/i)).toBeInTheDocument();
+    expect(screen.getByText(/Are you sure you want to permanently delete/i)).toBeInTheDocument();
+    screen.getByRole("button", { name: /Confirm Delete/i }).click();
+
+    await vi.waitFor(() => expect(removeSpy).toHaveBeenCalledWith("res-del-1"));
   });
 });

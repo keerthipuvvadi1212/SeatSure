@@ -16,7 +16,7 @@ from app.models.reservation import ResourceAllocation, ResourceHold
 from app.models.user import User
 from app.services.audit_service import record_audit_log
 from app.services.reservation_engine.expiration_engine import expire_stale_resource_holds_in_tx
-from app.services.seat_map_service import validate_seat_labels_in_tx
+from app.services.seat_map_service import auto_pick_available_seats_in_tx, validate_seat_labels_in_tx
 from app.utils.errors import AppError
 from app.utils.time import utcnow
 from app.utils.validators import parse_iso_datetime, parse_positive_int, parse_uuid, require_non_empty_string
@@ -185,13 +185,22 @@ def create_resource_hold(user: User, resource_id: uuid.UUID, data: dict) -> dict
                 )
 
             seat_labels = None
-            if resource.legacy_event_id and data.get("seat_labels") is not None:
-                seat_labels = validate_seat_labels_in_tx(
-                    resource.legacy_event_id,
-                    avail.total_capacity,
-                    data.get("seat_labels"),
-                    quantity,
-                )
+            raw_labels = data.get("seat_labels")
+            if resource.legacy_event_id:
+                if raw_labels is not None and not (isinstance(raw_labels, list) and len(raw_labels) == 0):
+                    seat_labels = validate_seat_labels_in_tx(
+                        resource.legacy_event_id,
+                        avail.total_capacity,
+                        raw_labels,
+                        quantity,
+                    )
+                else:
+                    seat_labels = auto_pick_available_seats_in_tx(
+                        resource.legacy_event_id,
+                        avail.total_capacity,
+                        quantity,
+                        now=now,
+                    )
 
             avail.remaining_capacity -= quantity
             avail.updated_at = now

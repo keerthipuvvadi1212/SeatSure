@@ -484,3 +484,215 @@ def test_ev_charging_dashboard_and_resource_availability_sync(client, app, regis
     assert rec5["resource"]["unit_summary"]["available_units"] == 4
     assert rec5["resource"]["unit_summary"]["reserved_units"] == 0
     assert res4_id != res3_id
+
+
+def test_provider_resource_deletion_safety_and_cascades(client, app, register_and_login):
+    from app.extensions import db
+    from app.models.reservation import ResourceHold
+
+    _, prov_a_h = register_and_login("Del Prov A", "del-prov-a@example.com", role="provider")
+    _, prov_b_h = register_and_login("Del Prov B", "del-prov-b@example.com", role="provider")
+    _, cons_h = register_and_login("Del Consumer", "del-cons@example.com", role="consumer")
+
+    # 1. Create resource, have consumer create expired + cancelled holds + waitlist (NO confirmed reservations)
+    res1 = _create_provider_resource(
+        client,
+        prov_a_h,
+        "ev_charging",
+        "Deletable Charging Hub",
+        {"station_name": "Deletable Hub", "connector_type": "CCS2", "power_capacity_kw": 120, "port_count": 2},
+    )
+    res1_id = res1["id"]
+    slot = (utcnow() + timedelta(hours=2)).replace(minute=0, second=0, microsecond=0)
+
+    # Active hold blocks deletion (409)
+    h_act = client.post(
+        f"/api/resources/{res1_id}/holds",
+        headers=cons_h,
+        json={"unit_id": res1["units"][0]["id"], "slot_start": slot.isoformat(), "duration_minutes": 60},
+    )
+    assert h_act.status_code == 201
+    hold1_id = h_act.get_json()["data"]["hold"]["id"]
+    assert client.delete(f"/api/resources/{res1_id}", headers=prov_a_h).status_code == 409
+
+    # Cancel hold1 and create a second hold that expires, plus waitlist entry
+    assert client.post(f"/api/reservations/holds/{hold1_id}/cancel", headers=cons_h).status_code == 200
+    h_exp = client.post(
+        f"/api/resources/{res1_id}/holds",
+        headers=cons_h,
+        json={"unit_id": res1["units"][1]["id"], "slot_start": slot.isoformat(), "duration_minutes": 60},
+    )
+    hold_exp_id = h_exp.get_json()["data"]["hold"]["id"]
+    with app.app_context():
+        h_row = db.session.get(ResourceHold, hold_exp_id)
+        h_row.expires_at = utcnow() - timedelta(seconds=5)
+        db.session.commit()
+
+    # Authorization checks before deletion
+    assert client.delete(f"/api/resources/{res1_id}").status_code == 401
+    assert client.delete(f"/api/resources/{res1_id}", headers=cons_h).status_code == 403
+    assert client.delete(f"/api/resources/{res1_id}", headers=prov_b_h).status_code == 403
+    assert client.delete("/api/resources/not-a-uuid", headers=prov_a_h).status_code == 400
+    assert (
+        client.delete("/api/resources/00000000-0000-0000-0000-000000000999", headers=prov_a_h).status_code == 404
+    )
+
+    # Eligible deletion succeeds cleanly even though expired & cancelled holds existed!
+    del_ok = client.delete(f"/api/resources/{res1_id}", headers=prov_a_h)
+    assert del_ok.status_code == 200
+    assert client.get(f"/api/resources/{res1_id}").status_code == 404
+    dash_after = client.get("/api/provider/dashboard", headers=prov_a_h).get_json()["data"]
+    assert all(r["id"] != res1_id for r in dash_after["resources"])
+
+    # 2. Resource with confirmed reservation (even after cancellation) blocks deletion to preserve history
+    ev_res = _create_provider_resource(
+        client,
+        prov_a_h,
+        "event_booking",
+        "Protected Gala",
+        {"event_date": (utcnow() + timedelta(days=4)).isoformat(), "venue": "Hall B", "capacity": 25},
+    )
+    ev_id = ev_res["id"]
+    eh = client.post(
+        f"/api/resources/{ev_id}/holds",
+        headers=cons_h,
+        json={"quantity": 2, "seat_labels": ["A1", "A2"]},
+    ).get_json()["data"]["hold"]
+    ec = client.post(
+        f"/api/reservations/holds/{eh['id']}/confirm",
+        headers={**cons_h, "Idempotency-Key": "del-protect-1"},
+    )
+    assert ec.status_code == 200
+    blocked_del = client.delete(f"/api/resources/{ev_id}", headers=prov_a_h)
+    assert blocked_del.status_code == 409
+    assert blocked_del.get_json()["code"] == "RESOURCE_HAS_CONFIRMED_RESERVATIONS"
+
+    # Resource and reservation history remain completely intact
+    assert client.get(f"/api/resources/{ev_id}").status_code == 200
+    assert len(client.get("/api/reservations/my", headers=cons_h).get_json()["data"]["reservations"]) == 1
+
+
+def test_event_real_time_seat_availability_sync_two_consumers_and_concurrency(client, app, register_and_login):
+    from concurrent.futures import ThreadPoolExecutor
+    from app.extensions import db
+    from app.models.reservation import ResourceHold
+
+    _, prov_h = register_and_login("Event Sync Prov", "ev-sync-prov@example.com", role="provider")
+    _, c1_h = register_and_login("Consumer Alpha", "alpha-ev@example.com", role="consumer")
+    _, c2_h = register_and_login("Consumer Beta", "beta-ev@example.com", role="consumer")
+
+    # Create event with custom non-150 capacity (30) to confirm no hardcoded totals
+    created = _create_provider_resource(
+        client,
+        prov_h,
+        "event_booking",
+        "Distributed Architecture Forum",
+        {"event_date": (utcnow() + timedelta(days=6)).isoformat(), "venue": "Auditorium 3", "capacity": 30},
+    )
+    res_id = created["id"]
+    legacy_event_id = created["legacy_event_id"]
+
+    # 1. Both consumers see identical initial counts (30 available, 0 held, 0 booked)
+    m0 = client.get(f"/api/events/{legacy_event_id}/seat-map").get_json()["data"]["seat_map"]
+    assert m0["summary"]["total_seats"] == 30
+    assert m0["summary"]["available_seats"] == 30
+    assert m0["summary"]["held_seats"] == 0
+    assert m0["summary"]["booked_seats"] == 0
+
+    # 2. Consumer A holds 2 specific seats A1 & A2
+    h1 = client.post(
+        f"/api/resources/{res_id}/holds",
+        headers=c1_h,
+        json={"quantity": 2, "seat_labels": ["A1", "A2"]},
+    )
+    assert h1.status_code == 201
+    hold1_id = h1.get_json()["data"]["hold"]["id"]
+
+    # Consumer B immediately sees A1 & A2 as HELD and counts updated (28 available, 2 held, 0 booked)
+    m1 = client.get(f"/api/events/{legacy_event_id}/seat-map").get_json()["data"]["seat_map"]
+    s1 = m1["summary"]
+    assert s1["total_seats"] == 30
+    assert s1["available_seats"] == 28
+    assert s1["held_seats"] == 2
+    assert s1["booked_seats"] == 0
+    assert s1["available_seats"] + s1["held_seats"] + s1["booked_seats"] == s1["total_seats"]
+    states1 = {seat["label"]: seat["state"] for seat in m1["seats"]}
+    assert states1["A1"] == "held"
+    assert states1["A2"] == "held"
+
+    # Consumer B cannot hold already-held seat A2
+    conflict_b = client.post(
+        f"/api/resources/{res_id}/holds",
+        headers=c2_h,
+        json={"quantity": 1, "seat_labels": ["A2"]},
+    )
+    assert conflict_b.status_code == 409
+
+    # 3. Concurrent race on exact same seats B1, B2 -> strictly 1 succeeds, others rejected
+    extra_users = [
+        register_and_login(f"Racer {i}", f"racer-{i}@example.com", role="consumer")[1]
+        for i in range(6)
+    ]
+
+    def _race_hold(hdr):
+        with app.test_client() as tc:
+            return tc.post(
+                f"/api/resources/{res_id}/holds",
+                headers=hdr,
+                json={"quantity": 2, "seat_labels": ["B1", "B2"]},
+            ).status_code
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        race_codes = list(pool.map(_race_hold, extra_users))
+
+    assert race_codes.count(201) == 1
+    assert race_codes.count(409) == 5
+
+    # Confirm hold1 -> A1, A2 become BOOKED (total=30, avail=26, held=2, booked=2)
+    c_ok = client.post(
+        f"/api/reservations/holds/{hold1_id}/confirm",
+        headers={**c1_h, "Idempotency-Key": "ev-sync-conf-1"},
+    )
+    assert c_ok.status_code == 200
+    r1_id = c_ok.get_json()["data"]["reservation"]["id"]
+
+    m2 = client.get(f"/api/events/{legacy_event_id}/seat-map").get_json()["data"]["seat_map"]
+    s2 = m2["summary"]
+    assert s2["total_seats"] == 30
+    assert s2["available_seats"] == 26
+    assert s2["held_seats"] == 2
+    assert s2["booked_seats"] == 2
+    assert s2["available_seats"] + s2["held_seats"] + s2["booked_seats"] == 30
+    states2 = {seat["label"]: seat["state"] for seat in m2["seats"]}
+    assert states2["A1"] == "booked"
+    assert states2["A2"] == "booked"
+    assert states2["B1"] == "held"
+
+    # 4. Expire B1, B2 hold -> get_event_seat_map sweeps expired ResourceHold & frees B1, B2!
+    with app.app_context():
+        b_hold = (
+            db.session.query(ResourceHold)
+            .filter(ResourceHold.resource_id == res_id, ResourceHold.status == "active")
+            .first()
+        )
+        assert b_hold is not None
+        b_hold.expires_at = utcnow() - timedelta(seconds=5)
+        db.session.commit()
+
+    m3 = client.get(f"/api/events/{legacy_event_id}/seat-map").get_json()["data"]["seat_map"]
+    s3 = m3["summary"]
+    assert s3["available_seats"] == 28
+    assert s3["held_seats"] == 0
+    assert s3["booked_seats"] == 2
+    states3 = {seat["label"]: seat["state"] for seat in m3["seats"]}
+    assert states3["B1"] == "available"
+    assert states3["B2"] == "available"
+
+    # 5. Waitlist still works when full/requested, and cancelling booking restores A1, A2 to available
+    assert client.post(f"/api/reservations/{r1_id}/cancel", headers=c1_h).status_code == 200
+    m4 = client.get(f"/api/events/{legacy_event_id}/seat-map").get_json()["data"]["seat_map"]
+    assert m4["summary"]["available_seats"] == 30
+    assert m4["summary"]["held_seats"] == 0
+    assert m4["summary"]["booked_seats"] == 0
+    wl = client.post(f"/api/resources/{res_id}/waitlist", headers=c2_h, json={"requested_quantity": 2})
+    assert wl.status_code == 201

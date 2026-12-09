@@ -94,10 +94,52 @@ export default function ResourceDetailsPage() {
   const [availLoading, setAvailLoading] = useState(false);
   const [slotConflictBanner, setSlotConflictBanner] = useState("");
   const unitIdRef = useRef("");
+  const selectedSeatsRef = useRef([]);
 
   useEffect(() => {
     unitIdRef.current = unitId;
   }, [unitId]);
+
+  useEffect(() => {
+    selectedSeatsRef.current = selectedSeats;
+  }, [selectedSeats]);
+
+  const syncEventSeatAvailability = useCallback(
+    async (legacyEventId) => {
+      if (!legacyEventId) return null;
+      setAvailLoading(true);
+      try {
+        const [detail, mapData] = await Promise.all([
+          resourceService.getById(id),
+          eventService.getSeatMap(legacyEventId),
+        ]);
+        setResource(detail);
+        setSeatMap(mapData);
+
+        const currentSelected = selectedSeatsRef.current;
+        if (currentSelected.length > 0 && Array.isArray(mapData?.seats)) {
+          const availableSet = new Set(
+            mapData.seats.filter((s) => s.state === "available").map((s) => s.label)
+          );
+          const stillAvail = currentSelected.filter((lbl) => availableSet.has(lbl));
+          const lost = currentSelected.filter((lbl) => !availableSet.has(lbl));
+          if (lost.length > 0) {
+            setSelectedSeats(stillAvail);
+            setQuantity(stillAvail.length > 0 ? stillAvail.length : 1);
+            setSlotConflictBanner(
+              `Seat(s) ${lost.join(", ")} became held or booked by another consumer and were deselected.`
+            );
+          }
+        }
+        return mapData;
+      } catch {
+        return null;
+      } finally {
+        setAvailLoading(false);
+      }
+    },
+    [id]
+  );
 
   const buildTimeQueryParams = useCallback(
     (slug) => {
@@ -168,51 +210,58 @@ export default function ResourceDetailsPage() {
     [id, buildTimeQueryParams]
   );
 
-  const loadResource = useCallback(async () => {
-    setLoading(true);
-    try {
-      const detail = await resourceService.getById(id);
-      setResource(detail);
+  const loadResource = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true);
+      try {
+        const detail = await resourceService.getById(id);
+        setResource(detail);
 
-      if (detail.domain_slug === "event_booking" && detail.legacy_event_id) {
-        const mapData = await eventService.getSeatMap(detail.legacy_event_id).catch(() => null);
-        setSeatMap(mapData);
-      } else {
-        setSeatMap(null);
-      }
-
-      if (detail.details?.vram_per_gpu_gb) {
-        setVramGb(detail.details.vram_per_gpu_gb);
-      }
-      if (detail.details?.default_duration_minutes) {
-        setDurationMins(detail.details.default_duration_minutes);
-      }
-      if (detail.details?.default_loading_minutes) {
-        setLoadingMins(detail.details.default_loading_minutes);
-      }
-      if (detail.details?.default_unloading_minutes) {
-        setUnloadingMins(detail.details.default_unloading_minutes);
-      }
-
-      if (isAuthenticated) {
-        const holds = await reservationService.listHolds("active");
-        const match = holds.find((h) => h.resource_id === id);
-        if (match) {
-          setActiveHold(match);
-          setHoldIdemKey((prev) => prev || generateIdempotencyKey());
+        if (detail.domain_slug === "event_booking" && detail.legacy_event_id) {
+          const mapData = await eventService.getSeatMap(detail.legacy_event_id).catch(() => null);
+          setSeatMap(mapData);
         } else {
-          setActiveHold(null);
+          setSeatMap(null);
         }
+
+        if (!silent) {
+          if (detail.details?.vram_per_gpu_gb) {
+            setVramGb(detail.details.vram_per_gpu_gb);
+          }
+          if (detail.details?.default_duration_minutes) {
+            setDurationMins(detail.details.default_duration_minutes);
+          }
+          if (detail.details?.default_loading_minutes) {
+            setLoadingMins(detail.details.default_loading_minutes);
+          }
+          if (detail.details?.default_unloading_minutes) {
+            setUnloadingMins(detail.details.default_unloading_minutes);
+          }
+        }
+
+        if (isAuthenticated) {
+          const holds = await reservationService.listHolds("active");
+          const match = holds.find((h) => h.resource_id === id);
+          if (match) {
+            setActiveHold(match);
+            setHoldIdemKey((prev) => prev || generateIdempotencyKey());
+          } else {
+            setActiveHold(null);
+          }
+        }
+      } catch (err) {
+        if (!silent) {
+          toast.error(extractErrorMessage(err, "Unable to load resource details."));
+        }
+      } finally {
+        setLoading(false);
       }
-    } catch (err) {
-      toast.error(extractErrorMessage(err, "Unable to load resource details."));
-    } finally {
-      setLoading(false);
-    }
-  }, [id, isAuthenticated, toast]);
+    },
+    [id, isAuthenticated, toast]
+  );
 
   useEffect(() => {
-    loadResource();
+    loadResource(false);
   }, [loadResource]);
 
   // Real-time availability sync when date, time, duration, or station changes
@@ -224,17 +273,24 @@ export default function ResourceDetailsPage() {
     return () => clearTimeout(timer);
   }, [resource?.domain_slug, syncSlotAvailability]);
 
-  // Periodic background polling (every 5s) so concurrent bookings by other users show promptly
+  // Periodic background polling (every 5s) so concurrent bookings/holds by other users sync promptly
   useEffect(() => {
     const slug = resource?.domain_slug;
-    if (!slug || !["ev_charging", "lab_equipment", "smart_parking", "warehouse_logistics"].includes(slug)) {
-      return undefined;
+    if (!slug) return undefined;
+    if (slug === "event_booking" && resource.legacy_event_id) {
+      const interval = setInterval(() => {
+        syncEventSeatAvailability(resource.legacy_event_id);
+      }, 5000);
+      return () => clearInterval(interval);
     }
-    const interval = setInterval(() => {
-      syncSlotAvailability(slug);
-    }, 5000);
-    return () => clearInterval(interval);
-  }, [resource?.domain_slug, syncSlotAvailability]);
+    if (["ev_charging", "lab_equipment", "smart_parking", "warehouse_logistics"].includes(slug)) {
+      const interval = setInterval(() => {
+        syncSlotAvailability(slug);
+      }, 5000);
+      return () => clearInterval(interval);
+    }
+    return undefined;
+  }, [resource?.domain_slug, resource?.legacy_event_id, syncSlotAvailability, syncEventSeatAvailability]);
 
   const buildDomainPayload = () => {
     const slug = resource.domain_slug;
@@ -299,10 +355,17 @@ export default function ResourceDetailsPage() {
       setSlotConflictBanner("");
       setHoldIdemKey(generateIdempotencyKey());
       toast.success(`Hold created! Confirm within ${resource.default_hold_ttl_seconds || 120}s.`);
-      await Promise.all([loadResource(), syncSlotAvailability(resource.domain_slug)]);
+      await Promise.all([
+        loadResource(true),
+        syncSlotAvailability(resource.domain_slug),
+        syncEventSeatAvailability(resource.legacy_event_id),
+      ]);
     } catch (err) {
       toast.error(extractErrorMessage(err, "Unable to create hold."));
-      await syncSlotAvailability(resource?.domain_slug);
+      await Promise.all([
+        syncSlotAvailability(resource?.domain_slug),
+        syncEventSeatAvailability(resource?.legacy_event_id),
+      ]);
     } finally {
       setSubmitting(false);
     }
@@ -319,7 +382,7 @@ export default function ResourceDetailsPage() {
       navigate("/bookings");
     } catch (err) {
       toast.error(extractErrorMessage(err, "Unable to confirm hold."));
-      await loadResource();
+      await Promise.all([loadResource(true), syncEventSeatAvailability(resource?.legacy_event_id)]);
     } finally {
       setConfirming(false);
     }
@@ -333,7 +396,11 @@ export default function ResourceDetailsPage() {
       setActiveHold(null);
       setHoldIdemKey("");
       toast.info("Hold cancelled and inventory restored.");
-      await Promise.all([loadResource(), syncSlotAvailability(resource?.domain_slug)]);
+      await Promise.all([
+        loadResource(true),
+        syncSlotAvailability(resource?.domain_slug),
+        syncEventSeatAvailability(resource?.legacy_event_id),
+      ]);
     } catch (err) {
       toast.error(extractErrorMessage(err, "Unable to cancel hold."));
     } finally {
@@ -446,8 +513,9 @@ export default function ResourceDetailsPage() {
           <button
             type="button"
             onClick={() => {
-              loadResource();
+              loadResource(true);
               syncSlotAvailability(resource.domain_slug);
+              syncEventSeatAvailability(resource.legacy_event_id);
             }}
             className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-navy-900 hover:bg-slate-50"
           >
@@ -645,7 +713,8 @@ export default function ResourceDetailsPage() {
                     expiresAt={activeHold.expires_at}
                     onExpire={() => {
                       toast.error("Your hold expired and inventory was released.");
-                      loadResource();
+                      loadResource(true);
+                      syncEventSeatAvailability(resource.legacy_event_id);
                     }}
                   />
                 </div>
@@ -699,11 +768,23 @@ export default function ResourceDetailsPage() {
                 )}
 
                 {resource.domain_slug === "event_booking" && selectedSeats.length > 0 && (
-                  <div className="rounded-xl border border-indigo-200 bg-indigo-50 p-3 text-xs">
-                    <span className="font-semibold text-indigo-800">Selected Seats:</span>{" "}
-                    <span className="font-mono font-bold text-navy-900">
-                      {selectedSeats.join(", ")}
-                    </span>
+                  <div className="flex items-center justify-between gap-2 rounded-xl border border-indigo-200 bg-indigo-50 p-3 text-xs">
+                    <div>
+                      <span className="font-semibold text-indigo-800">Selected Seats:</span>{" "}
+                      <span className="font-mono font-bold text-navy-900">
+                        {selectedSeats.join(", ")}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedSeats([]);
+                        setQuantity(1);
+                      }}
+                      className="rounded-md bg-white px-2 py-0.5 text-[11px] font-semibold text-indigo-700 ring-1 ring-indigo-200 hover:bg-indigo-100"
+                    >
+                      Clear
+                    </button>
                   </div>
                 )}
 
