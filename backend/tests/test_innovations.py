@@ -696,3 +696,82 @@ def test_event_real_time_seat_availability_sync_two_consumers_and_concurrency(cl
     assert m4["summary"]["booked_seats"] == 0
     wl = client.post(f"/api/resources/{res_id}/waitlist", headers=c2_h, json={"requested_quantity": 2})
     assert wl.status_code == 201
+
+
+def test_targeted_techfest_event_deletion_preserves_summit_and_enforces_booking_restrictions(
+    client, register_and_login
+):
+    _, prov_a_h = register_and_login("TechFest Owner", "owner-tf@example.com", role="provider")
+    _, prov_b_h = register_and_login("Summit Owner", "owner-sum@example.com", role="provider")
+    _, cons_h = register_and_login("Summit Guest", "guest-sum@example.com", role="consumer")
+
+    techfest = _create_provider_resource(
+        client,
+        prov_a_h,
+        "event_booking",
+        "TechFest 2026",
+        {"event_date": (utcnow() + timedelta(days=5)).isoformat(), "venue": "Hall A", "capacity": 100},
+    )
+    summit = _create_provider_resource(
+        client,
+        prov_b_h,
+        "event_booking",
+        "Tech Innovation Summit 2026",
+        {"event_date": (utcnow() + timedelta(days=7)).isoformat(), "venue": "Hall B", "capacity": 150},
+    )
+
+    # Confirm reservations on Tech Innovation Summit 2026
+    sum_hold = client.post(
+        f"/api/resources/{summit['id']}/holds",
+        headers=cons_h,
+        json={"quantity": 2, "seat_labels": ["A1", "A2"]},
+    ).get_json()["data"]["hold"]
+    sum_conf = client.post(
+        f"/api/reservations/holds/{sum_hold['id']}/confirm",
+        headers={**cons_h, "Idempotency-Key": "summit-keep-1"},
+    )
+    assert sum_conf.status_code == 200
+
+    # Other provider cannot delete TechFest 2026
+    assert client.delete(f"/api/resources/{techfest['id']}", headers=prov_b_h).status_code == 403
+
+    # Owner deletes eligible TechFest 2026 by exact ID -> only TechFest 2026 removed
+    del_ok = client.delete(f"/api/resources/{techfest['id']}", headers=prov_a_h)
+    assert del_ok.status_code == 200
+    assert client.get(f"/api/resources/{techfest['id']}").status_code == 404
+
+    # Tech Innovation Summit 2026 and its confirmed booking remain intact
+    summit_after = client.get(f"/api/resources/{summit['id']}")
+    assert summit_after.status_code == 200
+    assert summit_after.get_json()["data"]["resource"]["availability"]["remaining_capacity"] == 148
+    assert (
+        client.get("/api/provider/dashboard", headers=prov_b_h).get_json()["data"]["summary"]["confirmed_reservations"]
+        == 1
+    )
+
+    # Legacy confirmed booking on an event blocks resource deletion and explains why
+    leg_ev = client.post(
+        "/api/events",
+        headers=prov_b_h,
+        json={
+            "name": "Booked Legacy Fest",
+            "description": "Protected legacy event",
+            "location": "Hyderabad",
+            "event_date": (utcnow() + timedelta(days=4)).isoformat(),
+            "capacity": 50,
+        },
+    ).get_json()["data"]["event"]
+    lh = client.post(
+        f"/api/events/{leg_ev['id']}/holds", headers=cons_h, json={"quantity": 2}
+    ).get_json()["data"]["hold"]
+    client.post(f"/api/holds/{lh['id']}/confirm", headers={**cons_h, "Idempotency-Key": "leg-protect-1"})
+
+    matched = next(
+        r
+        for r in client.get("/api/provider/resources", headers=prov_b_h).get_json()["data"]["resources"]
+        if r["legacy_event_id"] == leg_ev["id"]
+    )
+    blocked = client.delete(f"/api/resources/{matched['id']}", headers=prov_b_h)
+    assert blocked.status_code == 409
+    assert "confirmed booking" in blocked.get_json()["message"].lower()
+    assert client.get("/api/provider/dashboard", headers=prov_b_h).get_json()["data"]["summary"]["confirmed_reservations"] == 2

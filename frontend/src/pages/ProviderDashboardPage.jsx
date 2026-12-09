@@ -167,7 +167,7 @@ export default function ProviderDashboardPage() {
           : prev
       );
       setDeleteTarget(null);
-      toast.success(`"${removedTitle}" was deleted successfully.`);
+      toast.success(`${removedTitle} has been deleted successfully.`);
       await loadData();
     } catch (err) {
       const msg = extractErrorMessage(err, "Cannot delete resource.");
@@ -895,8 +895,7 @@ export default function ProviderDashboardPage() {
               <div>
                 <h2 className="text-lg font-bold text-navy-900">Delete Resource</h2>
                 <p className="mt-1 text-sm text-slate-600">
-                  Are you sure you want to permanently delete{" "}
-                  <strong className="text-navy-900">{deleteTarget.title}</strong>?
+                  Are you sure you want to delete <strong className="text-navy-900">{deleteTarget.title}</strong>?
                 </p>
               </div>
               <button

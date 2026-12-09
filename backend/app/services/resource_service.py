@@ -538,10 +538,11 @@ def delete_resource(provider_user: User, resource_id: uuid.UUID) -> None:
                     Hold.event_id == legacy_event.id, Hold.status == "active"
                 )
             ).scalar_one()
-        if active_holds > 0 or legacy_active_holds > 0:
+        total_active_holds = int(active_holds) + int(legacy_active_holds)
+        if total_active_holds > 0:
             db.session.rollback()
             raise AppError(
-                "Cannot delete resource while active temporary holds exist. Wait for holds to expire or release them first.",
+                f"Cannot delete '{resource.title}' because {total_active_holds} active temporary hold(s) are currently awaiting confirmation.",
                 status_code=409,
                 code="RESOURCE_HAS_ACTIVE_HOLDS",
             )
@@ -558,10 +559,11 @@ def delete_resource(provider_user: User, resource_id: uuid.UUID) -> None:
                     Booking.event_id == legacy_event.id, Booking.status == "confirmed"
                 )
             ).scalar_one()
-        if confirmed_res_count > 0 or legacy_confirmed_count > 0:
+        total_confirmed = int(confirmed_res_count) + int(legacy_confirmed_count)
+        if total_confirmed > 0:
             db.session.rollback()
             raise AppError(
-                "Cannot delete resource with confirmed reservations. Cancel or complete active reservations first.",
+                f"Cannot delete '{resource.title}' because it has {total_confirmed} confirmed booking(s)/reservation(s). Existing booking history cannot be deleted silently.",
                 status_code=409,
                 code="RESOURCE_HAS_CONFIRMED_RESERVATIONS",
             )
@@ -574,10 +576,11 @@ def delete_resource(provider_user: User, resource_id: uuid.UUID) -> None:
             legacy_booking_count = db.session.execute(
                 select(func.count(Booking.id)).where(Booking.event_id == legacy_event.id)
             ).scalar_one()
-        if res_count > 0 or legacy_booking_count > 0:
+        total_history = int(res_count) + int(legacy_booking_count)
+        if total_history > 0:
             db.session.rollback()
             raise AppError(
-                "Cannot delete resource with existing reservation history. Set status to Maintenance or Inactive instead.",
+                f"Cannot delete '{resource.title}' because it has {total_history} historical reservation record(s). Switch status to Maintenance or Inactive instead.",
                 status_code=409,
                 code="RESOURCE_HAS_RESERVATIONS",
             )
@@ -640,6 +643,7 @@ def get_provider_dashboard(provider_user: User) -> dict:
         resource_items.append(item)
 
     res_ids = [r.id for r in resources]
+    legacy_event_ids = [r.legacy_event_id for r in resources if r.legacy_event_id]
     active_holds = 0
     confirmed_reservations = 0
     cancelled_reservations = 0
@@ -657,6 +661,22 @@ def get_provider_dashboard(provider_user: User) -> dict:
         cancelled_reservations = db.session.execute(
             select(func.count(Reservation.id)).where(
                 Reservation.resource_id.in_(res_ids), Reservation.status == "cancelled"
+            )
+        ).scalar_one()
+    if legacy_event_ids:
+        active_holds += db.session.execute(
+            select(func.count(Hold.id)).where(
+                Hold.event_id.in_(legacy_event_ids), Hold.status == "active"
+            )
+        ).scalar_one()
+        confirmed_reservations += db.session.execute(
+            select(func.count(Booking.id)).where(
+                Booking.event_id.in_(legacy_event_ids), Booking.status == "confirmed"
+            )
+        ).scalar_one()
+        cancelled_reservations += db.session.execute(
+            select(func.count(Booking.id)).where(
+                Booking.event_id.in_(legacy_event_ids), Booking.status == "cancelled"
             )
         ).scalar_one()
 
@@ -686,4 +706,50 @@ def get_provider_reservations(provider_user: User) -> list[dict]:
         .scalars()
         .all()
     )
-    return [row.to_dict() for row in rows]
+    items = [row.to_dict() for row in rows]
+
+    owned_events = (
+        db.session.execute(
+            select(Resource).where(
+                Resource.provider_id == provider.id, Resource.legacy_event_id.is_not(None)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    res_by_event_id = {r.legacy_event_id: r for r in owned_events}
+    if res_by_event_id:
+        legacy_bookings = (
+            db.session.execute(
+                select(Booking)
+                .where(Booking.event_id.in_(list(res_by_event_id.keys())))
+                .order_by(Booking.created_at.desc())
+            )
+            .scalars()
+            .all()
+        )
+        for b in legacy_bookings:
+            bd = b.to_dict()
+            res = res_by_event_id.get(b.event_id)
+            items.append(
+                {
+                    "id": bd["id"],
+                    "reference_code": bd["reference_code"],
+                    "user_id": bd["user_id"],
+                    "user_name": b.user.full_name if b.user else None,
+                    "user_email": b.user.email if b.user else None,
+                    "resource_id": str(res.id) if res else None,
+                    "resource_title": bd.get("event_name") or (res.title if res else None),
+                    "quantity": bd["quantity"],
+                    "total_price": round(float(res.price_per_unit or 0.0) * bd["quantity"], 2) if res else 0.0,
+                    "slot_start": bd.get("event_date"),
+                    "slot_end": None,
+                    "status": bd["status"],
+                    "approval_status": "not_required",
+                    "checked_in_at": bd.get("checked_in_at"),
+                    "created_at": bd["created_at"],
+                }
+            )
+        items.sort(key=lambda item: item.get("created_at") or "", reverse=True)
+
+    return items

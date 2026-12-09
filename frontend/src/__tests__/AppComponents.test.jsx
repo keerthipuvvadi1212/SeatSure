@@ -557,7 +557,7 @@ describe("Navigation and Dashboard Recommendation UI", () => {
       resources: [
         {
           id: "res-del-1",
-          title: "Sunset Conference Hall",
+          title: "TechFest 2026",
           location: "Delhi",
           domain_slug: "event_booking",
           status: "active",
@@ -595,13 +595,14 @@ describe("Navigation and Dashboard Recommendation UI", () => {
       </ToastProvider>
     );
 
-    const delBtn = await screen.findByRole("button", { name: /Delete Sunset Conference Hall/i });
+    const delBtn = await screen.findByRole("button", { name: /Delete TechFest 2026/i });
     delBtn.click();
 
     expect(await screen.findByText(/Delete Resource/i)).toBeInTheDocument();
-    expect(screen.getByText(/Are you sure you want to permanently delete/i)).toBeInTheDocument();
+    expect(screen.getByText((_, el) => el?.textContent === "Are you sure you want to delete TechFest 2026?")).toBeInTheDocument();
     screen.getByRole("button", { name: /Confirm Delete/i }).click();
 
     await vi.waitFor(() => expect(removeSpy).toHaveBeenCalledWith("res-del-1"));
+    expect(await screen.findByText("TechFest 2026 has been deleted successfully.")).toBeInTheDocument();
   });
 });
