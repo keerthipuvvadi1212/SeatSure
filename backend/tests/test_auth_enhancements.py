@@ -195,7 +195,8 @@ def test_forgot_and_reset_password_single_use_and_anti_enumeration(app, client, 
     assert new_login.status_code == 200
 
 
-def test_smtp_unconfigured_reports_honest_failure(client):
+def test_smtp_unconfigured_reports_honest_failure(app, client, monkeypatch):
+    monkeypatch.setitem(app.config, "SMTP_HOST", "")
     res = client.post(
         "/api/auth/register",
         json={"full_name": "SMTP Test", "email": "smtpcheck@example.com", "password": "Password123!"},

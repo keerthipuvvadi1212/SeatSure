@@ -80,6 +80,9 @@ class TestingConfig(BaseConfig):
     }
     ENABLE_SWEEPER = False
     RATELIMIT_ENABLED = False
+    SMTP_HOST = ""
+    SMTP_USER = ""
+    SMTP_PASSWORD = ""
 
 
 class ProductionConfig(BaseConfig):

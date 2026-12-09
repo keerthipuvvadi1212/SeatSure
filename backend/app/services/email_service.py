@@ -30,9 +30,14 @@ def _send_email_message(to_email: str, subject: str, plain_body: str, html_body:
 
     port = int(current_app.config.get("SMTP_PORT", 587))
     username = current_app.config.get("SMTP_USER", "").strip()
-    password = current_app.config.get("SMTP_PASSWORD", "")
-    from_email = current_app.config.get("SMTP_FROM_EMAIL", "no-reply@seatsure.local")
-    from_name = current_app.config.get("SMTP_FROM_NAME", "SeatSure Platform")
+    raw_password = current_app.config.get("SMTP_PASSWORD", "")
+    password = raw_password.strip()
+    if "gmail" in host.lower():
+        password = password.replace(" ", "")
+    from_email = current_app.config.get("SMTP_FROM_EMAIL", "no-reply@seatsure.local").strip()
+    if (not from_email or from_email.endswith(".local")) and "@" in username:
+        from_email = username
+    from_name = current_app.config.get("SMTP_FROM_NAME", "SeatSure Platform").strip()
     use_tls = bool(current_app.config.get("SMTP_USE_TLS", True))
     use_ssl = bool(current_app.config.get("SMTP_USE_SSL", False))
     timeout = int(current_app.config.get("SMTP_TIMEOUT_SECONDS", 10))
