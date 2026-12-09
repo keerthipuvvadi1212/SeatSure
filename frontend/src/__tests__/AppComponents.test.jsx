@@ -297,4 +297,88 @@ describe("Navigation and Dashboard Recommendation UI", () => {
     expect(screen.queryByText(/Score\s*80/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/^Score/i)).not.toBeInTheDocument();
   });
+
+  it("renders clean structured EV availability without duplicated availability labels on Dashboard and ResourceCard", async () => {
+    const evWithLiveSummary = {
+      id: "ev-live-1",
+      domain_slug: "ev_charging",
+      title: "Smart EV Fast Charging Station",
+      description: "CCS2 fast charging bays",
+      location: "Hitech City, Hyderabad",
+      status: "active",
+      provider_name: "GridVolt",
+      default_hold_ttl_seconds: 120,
+      unit_count: 4,
+      unit_summary: {
+        total_units: 4,
+        available_units: 3,
+        reserved_units: 1,
+        maintenance_units: 0,
+      },
+      details: {
+        connector_type: "CCS2",
+        power_capacity_kw: 150,
+      },
+    };
+
+    vi.spyOn(reservationService, "listHolds").mockResolvedValue([]);
+    vi.spyOn(reservationService, "listMy").mockResolvedValue([]);
+    vi.spyOn(holdService, "list").mockResolvedValue([]);
+    vi.spyOn(bookingService, "listMy").mockResolvedValue([]);
+    vi.spyOn(domainService, "list").mockResolvedValue([]);
+    vi.spyOn(innovationService, "listMyWaitlist").mockResolvedValue([]);
+    vi.spyOn(innovationService, "listMyGroups").mockResolvedValue([]);
+    vi.spyOn(innovationService, "getRecommendations").mockResolvedValue({
+      methodology: "Rule-based scoring",
+      recommendations: [
+        {
+          score: 65,
+          reasons: ["3 of 4 available (1 reserved)", "Matches your prior reservation preferences"],
+          resource: evWithLiveSummary,
+        },
+      ],
+    });
+
+    const { unmount } = render(
+      <ToastProvider>
+        <AuthContext.Provider
+          value={{
+            user: { full_name: "Driver", email: "driver@example.com" },
+            canonicalRole: "consumer",
+            isAuthenticated: true,
+            isProvider: false,
+            isAdmin: false,
+            logout: vi.fn(),
+          }}
+        >
+          <MemoryRouter>
+            <UserDashboardPage />
+          </MemoryRouter>
+        </AuthContext.Provider>
+      </ToastProvider>
+    );
+
+    expect(await screen.findByText("Smart EV Fast Charging Station")).toBeInTheDocument();
+    expect(screen.getByText("Hitech City, Hyderabad")).toBeInTheDocument();
+    expect(screen.getByText("Total Charging Ports")).toBeInTheDocument();
+    expect(screen.getByText("4")).toBeInTheDocument();
+    expect(screen.getByText("Available")).toBeInTheDocument();
+    expect(screen.getByText("3")).toBeInTheDocument();
+    expect(screen.getByText("Reserved")).toBeInTheDocument();
+    expect(screen.getByText("1")).toBeInTheDocument();
+    expect(screen.getByText("Matches your prior reservation preferences")).toBeInTheDocument();
+
+    // Ensure duplicated availability labels are NOT rendered
+    expect(screen.queryByText(/3 available, 1 reserved/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/3 of 4 available \(1 reserved\)/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Total charging ports:\s*4/i)).not.toBeInTheDocument();
+    unmount();
+
+    render(
+      <MemoryRouter>
+        <ResourceCard resource={evWithLiveSummary} />
+      </MemoryRouter>
+    );
+    expect(screen.getByText(/Total 4 ports • 3 available, 1 reserved/i)).toBeInTheDocument();
+  });
 });

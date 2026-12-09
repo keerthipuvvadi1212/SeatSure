@@ -3,6 +3,17 @@ import { Link } from "react-router-dom";
 import { getDomainMeta } from "../utils/domainMeta";
 import { formatEventDate } from "../utils/formatters";
 
+function formatUnitMetric(resource, unitWord) {
+  const us = resource.unit_summary;
+  if (us && typeof us.total_units === "number") {
+    if (us.reserved_units > 0) {
+      return `Total ${us.total_units} ${unitWord} • ${us.available_units} available, ${us.reserved_units} reserved`;
+    }
+    return `${us.available_units} / ${us.total_units} ${unitWord} available`;
+  }
+  return `${resource.unit_count || 0} ${unitWord}`;
+}
+
 function renderKeyMetrics(resource) {
   const d = resource.details || {};
   switch (resource.domain_slug) {
@@ -14,15 +25,15 @@ function renderKeyMetrics(resource) {
     case "ai_gpu_compute":
       return `${d.remaining_gpu_count ?? 0}/${d.total_gpu_count ?? 0}× ${d.gpu_model || "GPU"} • ${d.remaining_vram_gb ?? 0} GB VRAM • ${d.remaining_cpu_cores ?? 0} vCPU`;
     case "ev_charging":
-      return `${d.connector_type || "Fast Charge"} • ${d.power_capacity_kw || 0} kW • ${resource.unit_count || 0} port(s)`;
+      return `${d.connector_type || "Fast Charge"} • ${d.power_capacity_kw || 0} kW • ${formatUnitMetric(resource, "ports")}`;
     case "lab_equipment":
-      return `${d.equipment_category || "Instrument"} • Supervisor: ${d.supervisor_name || "Assigned"} • ${resource.unit_count || 0} unit(s)`;
+      return `${d.equipment_category || "Instrument"} • Supervisor: ${d.supervisor_name || "Assigned"} • ${formatUnitMetric(resource, "units")}`;
     case "smart_parking":
-      return `Zone ${d.parking_zone || "-"} • ${d.vehicle_type || "car"}${d.is_ev_compatible ? " • EV Ready" : ""} • ${resource.unit_count || 0} slot(s)`;
+      return `Zone ${d.parking_zone || "-"} • ${d.vehicle_type || "car"}${d.is_ev_compatible ? " • EV Ready" : ""} • ${formatUnitMetric(resource, "slots")}`;
     case "warehouse_logistics":
-      return `Cap ${d.dock_capacity || 0} • ${resource.unit_count || 0} dock(s) • Cargo: ${(d.supported_cargo_types || []).slice(0, 2).join(", ")}`;
+      return `Cap ${d.dock_capacity || 0} • ${formatUnitMetric(resource, "docks")} • Cargo: ${(d.supported_cargo_types || []).slice(0, 2).join(", ")}`;
     default:
-      return `${resource.unit_count || 0} unit(s)`;
+      return formatUnitMetric(resource, "units");
   }
 }
 

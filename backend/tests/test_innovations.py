@@ -334,3 +334,153 @@ def test_recommendations_demand_and_green_analytics(client, register_and_login):
 
     green = client.get("/api/analytics/green", headers=prov_h).get_json()["data"]
     assert green["scheduled_ev_energy_kwh"] == 60.0
+
+
+def test_ev_charging_dashboard_and_resource_availability_sync(client, app, register_and_login):
+    from app.extensions import db
+    from app.models.reservation import ResourceAllocation, ResourceHold
+
+    _, prov_h = register_and_login("Sync EV Prov", "prov-sync-ev@example.com", role="provider")
+    _, u1_h = register_and_login("EV Driver 1", "u1-sync-ev@example.com", role="consumer")
+    _, u2_h = register_and_login("EV Driver 2", "u2-sync-ev@example.com", role="consumer")
+
+    ev_res = _create_provider_resource(
+        client,
+        prov_h,
+        "ev_charging",
+        "Sync Grid Fast Hub",
+        {
+            "station_name": "Sync Grid Fast Hub",
+            "connector_type": "CCS2",
+            "power_capacity_kw": 180,
+            "ports": ["PORT-01", "PORT-02", "PORT-03", "PORT-04"],
+        },
+    )
+    res_id = ev_res["id"]
+    port_by_code = {u["unit_code"]: u["id"] for u in ev_res["units"]}
+
+    def _find_rec_item(headers):
+        recs = client.get("/api/recommendations?domain=ev_charging", headers=headers).get_json()["data"]["recommendations"]
+        return next(item for item in recs if item["resource"]["id"] == res_id)
+
+    def _find_catalog_item():
+        items = client.get("/api/resources?domain=ev_charging").get_json()["data"]["resources"]
+        return next(item for item in items if item["id"] == res_id)
+
+    # 1. Initially all 4 charging ports are available
+    rec0 = _find_rec_item(u2_h)
+    cat0 = _find_catalog_item()
+    assert rec0["resource"]["unit_summary"]["total_units"] == 4
+    assert rec0["resource"]["unit_summary"]["available_units"] == 4
+    assert rec0["resource"]["unit_summary"]["reserved_units"] == 0
+    assert cat0["unit_summary"]["available_units"] == 4
+
+    # 2. Driver 1 places a temporary hold on PORT-04 for an upcoming 60-min slot
+    slot = (utcnow() + timedelta(hours=1)).replace(minute=0, second=0, microsecond=0)
+    h4 = client.post(
+        f"/api/resources/{res_id}/holds",
+        headers=u1_h,
+        json={"unit_id": port_by_code["PORT-04"], "slot_start": slot.isoformat(), "duration_minutes": 60},
+    )
+    assert h4.status_code == 201, h4.get_json()
+    hold4_id = h4.get_json()["data"]["hold"]["id"]
+
+    # Immediately reflected on Dashboard (/api/recommendations) and Catalog (/api/resources)
+    rec1 = _find_rec_item(u2_h)
+    cat1 = _find_catalog_item()
+    assert rec1["resource"]["unit_summary"]["total_units"] == 4
+    assert rec1["resource"]["unit_summary"]["available_units"] == 3
+    assert rec1["resource"]["unit_summary"]["reserved_units"] == 1
+    assert any("3 of 4 available (1 reserved)" in r for r in rec1["reasons"])
+    assert cat1["unit_summary"]["total_units"] == 4
+    assert cat1["unit_summary"]["available_units"] == 3
+    assert cat1["unit_summary"]["reserved_units"] == 1
+
+    # Resource details for overlapping window shows 3 available, PORT-04 reserved
+    det1 = client.get(
+        f"/api/resources/{res_id}",
+        query_string={"slot_start": (slot + timedelta(minutes=30)).isoformat(), "duration_minutes": 60},
+    ).get_json()["data"]["resource"]
+    assert det1["unit_summary"]["total_units"] == 4
+    assert det1["unit_summary"]["available_units"] == 3
+    assert det1["unit_summary"]["reserved_units"] == 1
+    p4_detail = next(u for u in det1["units"] if u["unit_code"] == "PORT-04")
+    assert p4_detail["availability_status"] == "reserved"
+
+    # 3. Overlapping hold on PORT-04 rejected
+    overlap = client.post(
+        f"/api/resources/{res_id}/holds",
+        headers=u2_h,
+        json={"unit_id": port_by_code["PORT-04"], "slot_start": (slot + timedelta(minutes=30)).isoformat(), "duration_minutes": 60},
+    )
+    assert overlap.status_code == 409
+
+    # Confirm PORT-04; still before slot_end -> must remain 3 available, 1 reserved (never released early)
+    c4 = client.post(
+        f"/api/reservations/holds/{hold4_id}/confirm",
+        headers={**u1_h, "Idempotency-Key": "sync-ev-confirm-4"},
+    )
+    assert c4.status_code == 200
+    res4_id = c4.get_json()["data"]["reservation"]["id"]
+
+    rec2 = _find_rec_item(u2_h)
+    assert rec2["resource"]["unit_summary"]["total_units"] == 4
+    assert rec2["resource"]["unit_summary"]["available_units"] == 3
+    assert rec2["resource"]["unit_summary"]["reserved_units"] == 1
+
+    # 4. Once reservation reaches its end time (slot_end <= now), port automatically restores to AVAILABLE (3 -> 4)
+    with app.app_context():
+        alloc = db.session.query(ResourceAllocation).filter_by(unit_id=port_by_code["PORT-04"], status="confirmed").first()
+        assert alloc is not None
+        alloc.slot_start = utcnow() - timedelta(minutes=65)
+        alloc.slot_end = utcnow() - timedelta(seconds=5)
+        db.session.commit()
+
+    rec3 = _find_rec_item(u2_h)
+    assert rec3["resource"]["unit_summary"]["total_units"] == 4
+    assert rec3["resource"]["unit_summary"]["available_units"] == 4
+    assert rec3["resource"]["unit_summary"]["reserved_units"] == 0
+
+    # 5. Expiration restores availability from 3 -> 4
+    slot_exp = (utcnow() + timedelta(hours=3)).replace(minute=0, second=0, microsecond=0)
+    h2 = client.post(
+        f"/api/resources/{res_id}/holds",
+        headers=u2_h,
+        json={"unit_id": port_by_code["PORT-02"], "slot_start": slot_exp.isoformat(), "duration_minutes": 60},
+    )
+    assert h2.status_code == 201
+    hold2_id = h2.get_json()["data"]["hold"]["id"]
+    assert _find_rec_item(u1_h)["resource"]["unit_summary"]["available_units"] == 3
+
+    with app.app_context():
+        hold_row = db.session.get(ResourceHold, hold2_id)
+        hold_row.expires_at = utcnow() - timedelta(seconds=5)
+        db.session.commit()
+
+    rec4 = _find_rec_item(u1_h)
+    assert rec4["resource"]["unit_summary"]["available_units"] == 4
+    assert rec4["resource"]["unit_summary"]["reserved_units"] == 0
+
+    # 6. Cancellation of confirmed booking restores availability from 3 -> 4
+    h3 = client.post(
+        f"/api/resources/{res_id}/holds",
+        headers=u2_h,
+        json={"unit_id": port_by_code["PORT-03"], "slot_start": slot_exp.isoformat(), "duration_minutes": 60},
+    )
+    hold3_id = h3.get_json()["data"]["hold"]["id"]
+    c3 = client.post(
+        f"/api/reservations/holds/{hold3_id}/confirm",
+        headers={**u2_h, "Idempotency-Key": "sync-ev-confirm-3"},
+    )
+    assert c3.status_code == 200
+    res3_id = c3.get_json()["data"]["reservation"]["id"]
+    assert _find_rec_item(u1_h)["resource"]["unit_summary"]["available_units"] == 3
+    assert _find_rec_item(u1_h)["resource"]["unit_summary"]["reserved_units"] == 1
+
+    cancel3 = client.post(f"/api/reservations/{res3_id}/cancel", headers=u2_h)
+    assert cancel3.status_code == 200
+    rec5 = _find_rec_item(u1_h)
+    assert rec5["resource"]["unit_summary"]["total_units"] == 4
+    assert rec5["resource"]["unit_summary"]["available_units"] == 4
+    assert rec5["resource"]["unit_summary"]["reserved_units"] == 0
+    assert res4_id != res3_id

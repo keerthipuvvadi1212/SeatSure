@@ -21,6 +21,7 @@ from app.services.reservation_engine.expiration_engine import (
     sweep_all_expired_holds,
 )
 from app.services.reservation_engine.reconciliation_engine import (
+    compute_live_unit_summaries,
     get_resource_time_window_availability,
     reconcile_resource,
 )
@@ -366,7 +367,14 @@ def list_resources(filters: dict | None = None) -> list[dict]:
 
     query = query.order_by(Resource.created_at.desc())
     resources = db.session.execute(query).scalars().all()
-    return [r.to_dict(include_units=True) for r in resources]
+    unit_summaries = compute_live_unit_summaries(resources)
+    results = []
+    for r in resources:
+        item = r.to_dict(include_units=True)
+        if r.id in unit_summaries:
+            item["unit_summary"] = unit_summaries[r.id]
+        results.append(item)
+    return results
 
 
 def get_resource_detail(resource_id: uuid.UUID, params: dict | None = None) -> dict:
@@ -377,6 +385,19 @@ def get_resource_detail(resource_id: uuid.UUID, params: dict | None = None) -> d
     payload = resource.to_dict(include_units=True)
     if snapshot.get("units"):
         payload["units"] = snapshot["units"]
+        if snapshot.get("slot_start"):
+            maint_count = sum(1 for u in snapshot["units"] if u.get("status") != "available")
+            payload["unit_summary"] = {
+                "total_units": len(snapshot["units"]),
+                "available_units": snapshot["available_units_count"],
+                "reserved_units": snapshot["reserved_units_count"],
+                "maintenance_units": maint_count,
+                "checked_at": snapshot["checked_at"],
+            }
+        else:
+            summaries = compute_live_unit_summaries([resource])
+            if resource.id in summaries:
+                payload["unit_summary"] = summaries[resource.id]
     payload["reconciliation"] = snapshot
     return payload
 

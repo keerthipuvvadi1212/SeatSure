@@ -6,6 +6,8 @@ from app.models.domain import DomainCategory, Resource, ResourceAvailability
 from app.models.domain_details import ComputeResourceDetail, EvChargingDetail
 from app.models.reservation import Reservation
 from app.models.user import User, canonicalize_role
+from app.services.reservation_engine.expiration_engine import sweep_all_expired_holds
+from app.services.reservation_engine.reconciliation_engine import compute_live_unit_summaries
 from app.utils.time import utcnow
 
 
@@ -33,11 +35,13 @@ def get_resource_recommendations(user: User | None, filters: dict | None = None)
         )
         user_past_domains.update(past_res)
 
+    sweep_all_expired_holds()
     resources = (
         db.session.execute(select(Resource).where(Resource.status == "active"))
         .scalars()
         .all()
     )
+    unit_summaries = compute_live_unit_summaries(resources)
 
     scored = []
     for res in resources:
@@ -61,11 +65,20 @@ def get_resource_recommendations(user: User | None, filters: dict | None = None)
             if ratio > 0:
                 score += 20
                 reasons.append(f"{res.compute_detail.remaining_gpu_count}× {res.compute_detail.gpu_model} ready")
-        elif res.units:
-            avail_units = sum(1 for u in res.units if u.status == "available")
+        elif res.id in unit_summaries:
+            summary = unit_summaries[res.id]
+            avail_units = summary["available_units"]
+            total_units = summary["total_units"]
+            reserved_units = summary["reserved_units"]
             if avail_units > 0:
                 score += 15
-                reasons.append(f"{avail_units} active unit(s) ready to schedule")
+                if reserved_units > 0:
+                    reasons.append(f"{avail_units} of {total_units} available ({reserved_units} reserved)")
+                else:
+                    reasons.append(f"{avail_units} of {total_units} ready to schedule")
+            else:
+                score -= 40
+                reasons.append(f"All {total_units} currently reserved (waitlist open)")
 
         if preferred_domain and dom_slug == preferred_domain:
             score += 20
@@ -85,7 +98,10 @@ def get_resource_recommendations(user: User | None, filters: dict | None = None)
         if not reasons:
             reasons.append("Active verified provider resource")
 
-        scored.append({"resource": res.to_dict(include_units=False), "score": score, "reasons": reasons})
+        res_dict = res.to_dict(include_units=False)
+        if res.id in unit_summaries:
+            res_dict["unit_summary"] = unit_summaries[res.id]
+        scored.append({"resource": res_dict, "score": score, "reasons": reasons})
 
     scored.sort(key=lambda item: item["score"], reverse=True)
     return {

@@ -31,9 +31,9 @@ export default function ResourcesPage() {
   }, [searchParams]);
 
   const fetchResources = useCallback(
-    async (silent = false) => {
-      if (silent) setRefreshing(true);
-      else setLoading(true);
+    async (silent = false, showRefreshing = silent) => {
+      if (showRefreshing) setRefreshing(true);
+      else if (!silent) setLoading(true);
 
       try {
         const params = {};
@@ -44,7 +44,9 @@ export default function ResourcesPage() {
         const items = await resourceService.list(params);
         setResources(items);
       } catch (err) {
-        toast.error(extractErrorMessage(err, "Failed to load resources."));
+        if (!silent) {
+          toast.error(extractErrorMessage(err, "Failed to load resources."));
+        }
       } finally {
         setLoading(false);
         setRefreshing(false);
@@ -54,8 +56,12 @@ export default function ResourcesPage() {
   );
 
   useEffect(() => {
-    const timer = setTimeout(() => fetchResources(false), 180);
-    return () => clearTimeout(timer);
+    const timer = setTimeout(() => fetchResources(false, false), 180);
+    const pollTimer = setInterval(() => fetchResources(true, false), 8000);
+    return () => {
+      clearTimeout(timer);
+      clearInterval(pollTimer);
+    };
   }, [fetchResources]);
 
   const handleDomainSelect = (slug) => {

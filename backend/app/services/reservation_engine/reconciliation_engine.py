@@ -1,6 +1,6 @@
 import uuid
 from datetime import timedelta
-from sqlalchemy import and_, select
+from sqlalchemy import and_, or_, select
 from app.extensions import db
 from app.models.domain import Resource, ResourceAvailability, ResourceUnit
 from app.models.domain_details import ComputeResourceDetail
@@ -150,6 +150,67 @@ def _parse_optional_window(params: dict | None) -> tuple:
     if window_end <= window_start:
         raise AppError("End time must be after start time", status_code=400, code="INVALID_TIME_WINDOW")
     return window_start, window_end
+
+
+def compute_live_unit_summaries(resources, now=None) -> dict:
+    """
+    Compute per-resource live unit counts from actual PostgreSQL ResourceAllocation
+    records (`active_hold` or `confirmed` whose reservation slot has not yet ended).
+
+    Never releases a unit before its reservation `slot_end` (`slot_end > now`), and
+    automatically reflects completed (`slot_end <= now`), cancelled, or expired slots.
+    """
+    current_time = now or utcnow()
+    unit_resources = [r for r in resources if getattr(r, "units", None)]
+    if not unit_resources:
+        return {}
+
+    all_unit_ids = [u.id for r in unit_resources for u in r.units]
+    reserved_by_resource: dict = {}
+    if all_unit_ids:
+        active_allocs = (
+            db.session.execute(
+                select(ResourceAllocation.resource_id, ResourceAllocation.unit_id).where(
+                    ResourceAllocation.unit_id.in_(all_unit_ids),
+                    ResourceAllocation.status.in_(["active_hold", "confirmed"]),
+                    or_(
+                        ResourceAllocation.slot_end.is_(None),
+                        ResourceAllocation.slot_end > current_time,
+                    ),
+                )
+            )
+            .all()
+        )
+        for res_id, unit_id in active_allocs:
+            if unit_id is not None:
+                reserved_by_resource.setdefault(res_id, set()).add(unit_id)
+
+    summaries = {}
+    checked_at = to_iso_utc(current_time)
+    for r in unit_resources:
+        total_units = len(r.units)
+        reserved_unit_ids = reserved_by_resource.get(r.id, set())
+        if r.status != "active":
+            available_units = 0
+            reserved_units = sum(1 for u in r.units if u.id in reserved_unit_ids)
+            maintenance_units = sum(
+                1 for u in r.units if u.status != "available" and u.id not in reserved_unit_ids
+            )
+        else:
+            maintenance_units = sum(1 for u in r.units if u.status != "available")
+            reserved_units = sum(
+                1 for u in r.units if u.status == "available" and u.id in reserved_unit_ids
+            )
+            available_units = max(0, total_units - reserved_units - maintenance_units)
+
+        summaries[r.id] = {
+            "total_units": total_units,
+            "available_units": available_units,
+            "reserved_units": reserved_units,
+            "maintenance_units": maintenance_units,
+            "checked_at": checked_at,
+        }
+    return summaries
 
 
 def get_resource_time_window_availability(

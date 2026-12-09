@@ -47,35 +47,44 @@ export default function UserDashboardPage() {
   const [busyId, setBusyId] = useState(null);
   const [idemKeys, setIdemKeys] = useState({});
 
-  const loadDashboard = useCallback(async () => {
-    try {
-      const [rHolds, rList, eHolds, eBookings, doms, recsData, wl, grps] = await Promise.all([
-        reservationService.listHolds(),
-        reservationService.listMy(),
-        holdService.list(),
-        bookingService.listMy(),
-        domainService.list(),
-        innovationService.getRecommendations().catch(() => ({ recommendations: [] })),
-        innovationService.listMyWaitlist().catch(() => []),
-        innovationService.listMyGroups().catch(() => []),
-      ]);
-      setResHolds(rHolds);
-      setReservations(rList);
-      setEventHolds(eHolds);
-      setEventBookings(eBookings);
-      setDomains(doms);
-      setRecommendations(recsData.recommendations || []);
-      setWaitlistCount((wl || []).filter((w) => ["waiting", "offered"].includes(w.status)).length);
-      setGroupCount((grps || []).length);
-    } catch (err) {
-      toast.error(extractErrorMessage(err, "Failed to load dashboard."));
-    } finally {
-      setLoading(false);
-    }
-  }, [toast]);
+  const loadDashboard = useCallback(
+    async (silent = false) => {
+      try {
+        const [rHolds, rList, eHolds, eBookings, doms, recsData, wl, grps] = await Promise.all([
+          reservationService.listHolds(),
+          reservationService.listMy(),
+          holdService.list(),
+          bookingService.listMy(),
+          domainService.list(),
+          innovationService.getRecommendations().catch(() => ({ recommendations: [] })),
+          innovationService.listMyWaitlist().catch(() => []),
+          innovationService.listMyGroups().catch(() => []),
+        ]);
+        setResHolds(rHolds);
+        setReservations(rList);
+        setEventHolds(eHolds);
+        setEventBookings(eBookings);
+        setDomains(doms);
+        setRecommendations(recsData.recommendations || []);
+        setWaitlistCount((wl || []).filter((w) => ["waiting", "offered"].includes(w.status)).length);
+        setGroupCount((grps || []).length);
+      } catch (err) {
+        if (!silent) {
+          toast.error(extractErrorMessage(err, "Failed to load dashboard."));
+        }
+      } finally {
+        setLoading(false);
+      }
+    },
+    [toast]
+  );
 
   useEffect(() => {
-    loadDashboard();
+    loadDashboard(false);
+    const pollTimer = setInterval(() => {
+      loadDashboard(true);
+    }, 5000);
+    return () => clearInterval(pollTimer);
   }, [loadDashboard]);
 
   const getKey = (holdId) => {
@@ -218,42 +227,123 @@ export default function UserDashboardPage() {
             {recommendations.slice(0, 3).map((rec) => {
               const resObj = rec.resource || rec;
               const meta = getDomainMeta(resObj.domain_slug);
-              const availLabel =
-                resObj.availability?.remaining_capacity != null
-                  ? `${resObj.availability.remaining_capacity} open`
-                  : resObj.details?.remaining_gpu_count != null
-                  ? `${resObj.details.remaining_gpu_count} GPUs free`
-                  : resObj.unit_count > 0
-                  ? `${resObj.unit_count} unit(s)`
-                  : null;
+              const us = resObj.unit_summary;
+
+              let totalLabel = null;
+              let totalCount = null;
+              let availCount = null;
+              let reservedCount = null;
+
+              if (us && typeof us.total_units === "number") {
+                const domainTotalLabels = {
+                  ev_charging: "Total Charging Ports",
+                  smart_parking: "Total Parking Slots",
+                  lab_equipment: "Total Units",
+                  warehouse_logistics: "Total Loading Docks",
+                };
+                totalLabel = domainTotalLabels[resObj.domain_slug] || "Total Units";
+                totalCount = us.total_units;
+                availCount = us.available_units;
+                reservedCount = us.reserved_units;
+              } else if (resObj.availability?.total_capacity != null) {
+                totalLabel = resObj.domain_slug === "event_booking" ? "Total Seats" : "Total Capacity";
+                totalCount = resObj.availability.total_capacity;
+                availCount = resObj.availability.remaining_capacity ?? 0;
+                reservedCount = Math.max(0, totalCount - availCount);
+              } else if (resObj.details?.total_gpu_count != null) {
+                totalLabel = "Total GPUs";
+                totalCount = resObj.details.total_gpu_count;
+                availCount = resObj.details.remaining_gpu_count ?? 0;
+                reservedCount = Math.max(0, totalCount - availCount);
+              }
+
+              const hasStructuredAvailability = totalCount != null;
+              const isAvailabilityReason = (text) =>
+                /(available|reserved|ready to schedule|\bready\b|open\)|capacity open|currently full)/i.test(text);
+              const displayReasons = (rec.reasons || [])
+                .filter((reason) => !hasStructuredAvailability || !isAvailabilityReason(reason))
+                .slice(0, 2);
+
               return (
                 <Link
                   key={resObj.id}
                   to={`/resources/${resObj.id}`}
-                  className="rounded-xl border border-indigo-100 bg-white/80 p-4 transition hover:border-indigo-300 hover:shadow-md"
+                  className="flex flex-col justify-between rounded-xl border border-indigo-100 bg-white/90 p-4 transition hover:border-indigo-300 hover:shadow-md"
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${meta.badgeClass}`}>
-                      {meta.shortLabel}
-                    </span>
-                    {availLabel && (
-                      <span className="text-[11px] font-semibold text-emerald-700">
-                        {availLabel}
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${meta.badgeClass}`}>
+                        {meta.shortLabel}
                       </span>
+                      {!hasStructuredAvailability && resObj.unit_count > 0 && (
+                        <span className="text-[11px] font-semibold text-emerald-700">
+                          {resObj.unit_count} unit(s)
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-2.5 text-sm font-bold text-navy-900">{resObj.title}</p>
+                    <p className="text-xs text-slate-500">{resObj.location}</p>
+
+                    {hasStructuredAvailability && (
+                      <div className="mt-3 rounded-xl border border-slate-200/80 bg-slate-50/70 p-2.5 text-xs">
+                        <div className="flex items-center justify-between border-b border-slate-200/70 pb-1.5">
+                          <span className="font-medium text-slate-600">{totalLabel}</span>
+                          <span className="rounded-md bg-navy-900/10 px-2 py-0.5 font-bold text-navy-900">
+                            {totalCount}
+                          </span>
+                        </div>
+                        <div className="mt-2 grid grid-cols-2 gap-2">
+                          <div className="flex items-center justify-between rounded-lg border border-emerald-200/80 bg-emerald-50/80 px-2.5 py-1.5">
+                            <span className="inline-flex items-center gap-1.5 font-medium text-emerald-800">
+                              <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                              Available
+                            </span>
+                            <span className="font-bold text-emerald-700">{availCount}</span>
+                          </div>
+                          <div
+                            className={`flex items-center justify-between rounded-lg border px-2.5 py-1.5 ${
+                              reservedCount > 0
+                                ? "border-rose-200/80 bg-rose-50/80"
+                                : "border-slate-200/80 bg-white/80"
+                            }`}
+                          >
+                            <span
+                              className={`inline-flex items-center gap-1.5 font-medium ${
+                                reservedCount > 0 ? "text-rose-800" : "text-slate-600"
+                              }`}
+                            >
+                              <span
+                                className={`h-2 w-2 rounded-full ${
+                                  reservedCount > 0 ? "bg-rose-500" : "bg-slate-400"
+                                }`}
+                              />
+                              Reserved
+                            </span>
+                            <span
+                              className={`font-bold ${
+                                reservedCount > 0 ? "text-rose-700" : "text-slate-700"
+                              }`}
+                            >
+                              {reservedCount}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
                     )}
                   </div>
-                  <p className="mt-2 text-sm font-bold text-navy-900">{resObj.title}</p>
-                  <p className="text-xs text-slate-500">{resObj.location}</p>
-                  <div className="mt-2.5 flex flex-wrap gap-1">
-                    {(rec.reasons || []).slice(0, 2).map((reason) => (
-                      <span
-                        key={reason}
-                        className="rounded bg-indigo-50 px-2 py-0.5 text-[10px] font-medium text-indigo-800"
-                      >
-                        {reason}
-                      </span>
-                    ))}
-                  </div>
+
+                  {displayReasons.length > 0 && (
+                    <div className="mt-3 flex flex-wrap gap-1.5">
+                      {displayReasons.map((reason) => (
+                        <span
+                          key={reason}
+                          className="rounded-md bg-indigo-50 px-2 py-0.5 text-[10px] font-medium text-indigo-800"
+                        >
+                          {reason}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </Link>
               );
             })}
