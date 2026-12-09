@@ -2,7 +2,14 @@ from flask import Blueprint, request
 from app.extensions import limiter
 from app.middleware.auth import require_auth
 from app.models.user import User
-from app.services.auth_service import authenticate_user, register_user
+from app.services.auth_service import (
+    authenticate_user,
+    register_user,
+    request_password_reset,
+    resend_verification_otp,
+    reset_password_with_token,
+    verify_email_otp,
+)
 from app.utils.responses import success_response
 
 auth_bp = Blueprint("auth", __name__, url_prefix="/api/auth")
@@ -13,7 +20,44 @@ auth_bp = Blueprint("auth", __name__, url_prefix="/api/auth")
 def register():
     payload = request.get_json(silent=True)
     result = register_user(payload)
-    return success_response(result, message="Account registered successfully", status_code=201)
+    msg = (
+        "Account registered. A 6-digit verification code has been sent to your email."
+        if result.get("email_sent")
+        else "Account registered, but verification email could not be delivered via SMTP."
+    )
+    return success_response(result, message=msg, status_code=201)
+
+
+@auth_bp.post("/verify-email")
+@limiter.limit("15 per minute")
+def verify_email():
+    payload = request.get_json(silent=True)
+    result = verify_email_otp(payload)
+    return success_response(result, message="Email verified successfully", status_code=200)
+
+
+@auth_bp.post("/resend-otp")
+@limiter.limit("10 per minute")
+def resend_otp():
+    payload = request.get_json(silent=True)
+    result = resend_verification_otp(payload)
+    return success_response(result, message=result.get("message", "Verification code processed"), status_code=200)
+
+
+@auth_bp.post("/forgot-password")
+@limiter.limit("10 per minute")
+def forgot_password():
+    payload = request.get_json(silent=True)
+    result = request_password_reset(payload)
+    return success_response(result, message=result.get("message", "Password reset processed"), status_code=200)
+
+
+@auth_bp.post("/reset-password")
+@limiter.limit("10 per minute")
+def reset_password():
+    payload = request.get_json(silent=True)
+    result = reset_password_with_token(payload)
+    return success_response(result, message="Your password has been reset successfully", status_code=200)
 
 
 @auth_bp.post("/login")

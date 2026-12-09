@@ -10,6 +10,7 @@ from app.services.event_service import (
 )
 from app.services.hold_service import create_hold
 from app.services.reconcile_service import get_event_inventory_snapshot
+from app.services.seat_map_service import get_event_seat_map
 from app.utils.responses import success_response
 from app.utils.validators import parse_uuid
 
@@ -65,6 +66,13 @@ def get_event_availability_route(event_id: str):
     parsed_id = parse_uuid(event_id, "event ID")
     snapshot = get_event_inventory_snapshot(parsed_id, expire_first=True)
     return success_response({"availability": snapshot}, message="Availability fetched successfully")
+
+
+@events_bp.get("/<string:event_id>/seat-map")
+def get_event_seat_map_route(event_id: str):
+    parsed_id = parse_uuid(event_id, "event ID")
+    seat_map = get_event_seat_map(parsed_id)
+    return success_response({"seat_map": seat_map}, message="Seat map fetched successfully")
 
 
 @events_bp.post("/<string:event_id>/holds")

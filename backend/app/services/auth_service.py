@@ -1,16 +1,32 @@
+import hashlib
+import re
+import secrets
+from datetime import timedelta
+from flask import current_app
 from flask_jwt_extended import create_access_token
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from werkzeug.security import check_password_hash, generate_password_hash
 from app.extensions import db
+from app.models.auth_security import EmailOTP, PasswordResetToken
 from app.models.user import Provider, Role, User, UserRole, canonicalize_role
 from app.services.audit_service import record_audit_log
+from app.services.email_service import (
+    send_password_changed_email,
+    send_password_reset_email,
+    send_verification_otp_email,
+)
 from app.services.seed_service import ensure_base_seed_data
 from app.utils.errors import AppError
 from app.utils.time import utcnow
 from app.utils.validators import require_non_empty_string, validate_email
 
 ALLOWED_PUBLIC_ROLES = {"user", "organizer", "consumer", "provider"}
+OTP_REGEX = re.compile(r"^\d{6}$")
+
+
+def _hash_reset_token(raw_token: str) -> str:
+    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
 
 
 def _ensure_role_membership(user: User, role_name: str) -> None:
@@ -23,6 +39,38 @@ def _ensure_role_membership(user: User, role_name: str) -> None:
     ).scalar_one_or_none()
     if existing is None:
         db.session.add(UserRole(user_id=user.id, role_id=role_obj.id))
+
+
+def _issue_email_otp(user: User) -> tuple[str, int]:
+    now = utcnow()
+    ttl = int(current_app.config.get("EMAIL_OTP_EXPIRES_SECONDS", 300))
+
+    active_otps = (
+        db.session.execute(
+            select(EmailOTP).where(
+                EmailOTP.user_id == user.id,
+                EmailOTP.purpose == "email_verification",
+                EmailOTP.consumed_at.is_(None),
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for item in active_otps:
+        item.consumed_at = now
+
+    otp_code = f"{secrets.randbelow(1000000):06d}"
+    otp_record = EmailOTP(
+        user_id=user.id,
+        otp_hash=generate_password_hash(otp_code),
+        purpose="email_verification",
+        attempts=0,
+        max_attempts=5,
+        expires_at=now + timedelta(seconds=ttl),
+        last_sent_at=now,
+    )
+    db.session.add(otp_record)
+    return otp_code, max(1, ttl // 60)
 
 
 def register_user(data: dict) -> dict:
@@ -57,23 +105,33 @@ def register_user(data: dict) -> dict:
         password_hash=generate_password_hash(password),
         role=role,
         is_active=True,
+        email_verified=False,
     )
     db.session.add(user)
     db.session.flush()
 
     _ensure_role_membership(user, canonical)
     if canonical == "provider":
-        org_name = (data.get("organization_name") or full_name).strip() if isinstance(data.get("organization_name"), str) else full_name
-        provider_type = (data.get("provider_type") or ("event_organizer" if role == "organizer" else "general")).strip()
+        org_name = (
+            data.get("organization_name").strip()
+            if isinstance(data.get("organization_name"), str) and data.get("organization_name").strip()
+            else full_name
+        )
+        provider_type = (
+            data.get("provider_type").strip()
+            if isinstance(data.get("provider_type"), str) and data.get("provider_type").strip()
+            else ("event_organizer" if role == "organizer" else "general")
+        )
         provider = Provider(
             user_id=user.id,
-            organization_name=org_name[:160] or full_name,
-            provider_type=provider_type[:60] or "general",
+            organization_name=org_name[:160],
+            provider_type=provider_type[:60],
             status="approved",
             verified_at=utcnow(),
         )
         db.session.add(provider)
 
+    otp_code, expires_minutes = _issue_email_otp(user)
     record_audit_log(user.id, "user.registered", "user", user.id, {"role": role, "canonical_role": canonical})
 
     try:
@@ -82,11 +140,244 @@ def register_user(data: dict) -> dict:
         db.session.rollback()
         raise AppError("An account with this email already exists", status_code=409, code="EMAIL_EXISTS")
 
+    delivery = send_verification_otp_email(user.email, user.full_name, otp_code, expires_minutes=expires_minutes)
+    return {
+        "user": user.to_dict(),
+        "verification_required": True,
+        "email_sent": delivery.delivered,
+        "delivery_error": delivery.error,
+        "cooldown_seconds": int(current_app.config.get("EMAIL_OTP_RESEND_COOLDOWN_SECONDS", 60)),
+    }
+
+
+def verify_email_otp(data: dict) -> dict:
+    if not isinstance(data, dict):
+        raise AppError("Invalid JSON request body", status_code=400, code="INVALID_PAYLOAD")
+
+    email = validate_email(data.get("email"))
+    otp_code = str(data.get("otp", "")).strip()
+    if not OTP_REGEX.match(otp_code):
+        raise AppError("Please enter a valid 6-digit verification code", status_code=400, code="INVALID_OTP_FORMAT")
+
+    user = User.query.filter_by(email=email).first()
+    if user is None:
+        raise AppError("Invalid verification code or email", status_code=400, code="INVALID_OTP")
+
+    if user.email_verified:
+        canonical = canonicalize_role(user.role)
+        access_token = create_access_token(
+            identity=str(user.id),
+            additional_claims={"role": user.role, "canonical_role": canonical, "roles": user.get_role_names()},
+        )
+        return {"user": user.to_dict(), "access_token": access_token, "already_verified": True}
+
+    now = utcnow()
+    latest_otp = (
+        db.session.execute(
+            select(EmailOTP)
+            .where(
+                EmailOTP.user_id == user.id,
+                EmailOTP.purpose == "email_verification",
+                EmailOTP.consumed_at.is_(None),
+            )
+            .order_by(EmailOTP.created_at.desc())
+            .with_for_update()
+            .limit(1)
+        )
+        .scalar_one_or_none()
+    )
+
+    if latest_otp is None:
+        db.session.rollback()
+        raise AppError("No active verification code found. Please request a new code.", status_code=400, code="OTP_NOT_FOUND")
+
+    if latest_otp.expires_at <= now:
+        latest_otp.consumed_at = now
+        db.session.commit()
+        raise AppError("Verification code has expired. Please request a new code.", status_code=400, code="OTP_EXPIRED")
+
+    if latest_otp.attempts >= latest_otp.max_attempts:
+        db.session.rollback()
+        raise AppError(
+            "Maximum verification attempts exceeded. Please request a new code.",
+            status_code=429,
+            code="OTP_ATTEMPTS_EXCEEDED",
+        )
+
+    if not check_password_hash(latest_otp.otp_hash, otp_code):
+        latest_otp.attempts += 1
+        remaining = max(0, latest_otp.max_attempts - latest_otp.attempts)
+        db.session.commit()
+        raise AppError(
+            f"Incorrect verification code. {remaining} attempt(s) remaining.",
+            status_code=400,
+            code="INVALID_OTP",
+            details={"attempts_remaining": remaining},
+        )
+
+    latest_otp.consumed_at = now
+    user.email_verified = True
+    user.email_verified_at = now
+    record_audit_log(user.id, "user.email_verified", "user", user.id, {})
+    db.session.commit()
+
+    canonical = canonicalize_role(user.role)
     access_token = create_access_token(
         identity=str(user.id),
         additional_claims={"role": user.role, "canonical_role": canonical, "roles": user.get_role_names()},
     )
-    return {"user": user.to_dict(), "access_token": access_token}
+    return {"user": user.to_dict(), "access_token": access_token, "already_verified": False}
+
+
+def resend_verification_otp(data: dict) -> dict:
+    if not isinstance(data, dict):
+        raise AppError("Invalid JSON request body", status_code=400, code="INVALID_PAYLOAD")
+
+    email = validate_email(data.get("email"))
+    user = User.query.filter_by(email=email).first()
+    if user is None or user.email_verified:
+        return {
+            "email_sent": False,
+            "processed": True,
+            "message": "If an unverified account exists for this email, a verification code has been processed.",
+        }
+
+    now = utcnow()
+    cooldown = int(current_app.config.get("EMAIL_OTP_RESEND_COOLDOWN_SECONDS", 60))
+    latest_otp = (
+        db.session.execute(
+            select(EmailOTP)
+            .where(EmailOTP.user_id == user.id, EmailOTP.purpose == "email_verification")
+            .order_by(EmailOTP.created_at.desc())
+            .limit(1)
+        )
+        .scalar_one_or_none()
+    )
+    if latest_otp is not None:
+        elapsed = (now - latest_otp.last_sent_at).total_seconds()
+        if elapsed < cooldown:
+            retry_after = int(cooldown - elapsed) + 1
+            raise AppError(
+                f"Please wait {retry_after} seconds before requesting another verification code.",
+                status_code=429,
+                code="OTP_RESEND_COOLDOWN",
+                details={"retry_after_seconds": retry_after},
+            )
+
+    otp_code, expires_minutes = _issue_email_otp(user)
+    record_audit_log(user.id, "user.otp_resent", "user", user.id, {})
+    db.session.commit()
+
+    delivery = send_verification_otp_email(user.email, user.full_name, otp_code, expires_minutes=expires_minutes)
+    if not delivery.delivered:
+        raise AppError(
+            "Unable to deliver verification email via SMTP. Check SMTP settings and try again.",
+            status_code=502,
+            code="SMTP_DELIVERY_FAILED",
+            details={"email_sent": False, "delivery_error": delivery.error},
+        )
+    return {
+        "email_sent": True,
+        "cooldown_seconds": cooldown,
+        "message": "A new 6-digit verification code has been sent to your email.",
+    }
+
+
+def request_password_reset(data: dict) -> dict:
+    if not isinstance(data, dict):
+        raise AppError("Invalid JSON request body", status_code=400, code="INVALID_PAYLOAD")
+
+    email = validate_email(data.get("email"))
+    user = User.query.filter_by(email=email).first()
+    generic_msg = "If an account exists for that email address, password reset instructions have been sent."
+
+    if user is None or not user.is_active:
+        return {"processed": True, "email_sent": False, "message": generic_msg}
+
+    now = utcnow()
+    ttl = int(current_app.config.get("PASSWORD_RESET_EXPIRES_SECONDS", 900))
+    unused_tokens = (
+        db.session.execute(
+            select(PasswordResetToken).where(
+                PasswordResetToken.user_id == user.id,
+                PasswordResetToken.used_at.is_(None),
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for tok in unused_tokens:
+        tok.used_at = now
+
+    raw_token = secrets.token_urlsafe(32)
+    token_row = PasswordResetToken(
+        user_id=user.id,
+        token_hash=_hash_reset_token(raw_token),
+        expires_at=now + timedelta(seconds=ttl),
+    )
+    db.session.add(token_row)
+    record_audit_log(user.id, "user.password_reset_requested", "user", user.id, {})
+    db.session.commit()
+
+    frontend_base = current_app.config.get("FRONTEND_BASE_URL", "http://localhost:5173")
+    reset_url = f"{frontend_base}/reset-password?token={raw_token}"
+    delivery = send_password_reset_email(user.email, user.full_name, reset_url, expires_minutes=max(1, ttl // 60))
+    return {
+        "processed": True,
+        "email_sent": delivery.delivered,
+        "message": generic_msg,
+    }
+
+
+def reset_password_with_token(data: dict) -> dict:
+    if not isinstance(data, dict):
+        raise AppError("Invalid JSON request body", status_code=400, code="INVALID_PAYLOAD")
+
+    raw_token = require_non_empty_string(data.get("token"), "Reset token", max_length=256)
+    new_password = data.get("new_password")
+    confirm_password = data.get("confirm_password")
+    if not isinstance(new_password, str) or len(new_password) < 8:
+        raise AppError("New password must be at least 8 characters long", status_code=400, code="WEAK_PASSWORD")
+    if len(new_password) > 128:
+        raise AppError("New password must be at most 128 characters", status_code=400, code="INVALID_PASSWORD")
+    if confirm_password is not None and new_password != confirm_password:
+        raise AppError("Passwords do not match", status_code=400, code="PASSWORD_MISMATCH")
+
+    now = utcnow()
+    token_row = (
+        db.session.execute(
+            select(PasswordResetToken)
+            .where(PasswordResetToken.token_hash == _hash_reset_token(raw_token))
+            .with_for_update()
+        )
+        .scalar_one_or_none()
+    )
+    if token_row is None:
+        db.session.rollback()
+        raise AppError("Invalid or expired password reset token", status_code=400, code="INVALID_RESET_TOKEN")
+    if token_row.used_at is not None:
+        db.session.rollback()
+        raise AppError("This password reset token has already been used", status_code=400, code="RESET_TOKEN_USED")
+    if token_row.expires_at <= now:
+        token_row.used_at = now
+        db.session.commit()
+        raise AppError("This password reset token has expired", status_code=400, code="RESET_TOKEN_EXPIRED")
+
+    user = db.session.get(User, token_row.user_id)
+    if user is None or not user.is_active:
+        db.session.rollback()
+        raise AppError("Account is unavailable", status_code=400, code="INVALID_RESET_TOKEN")
+
+    user.password_hash = generate_password_hash(new_password)
+    token_row.used_at = now
+    record_audit_log(user.id, "user.password_reset_completed", "user", user.id, {})
+    db.session.commit()
+
+    delivery = send_password_changed_email(user.email, user.full_name)
+    return {
+        "password_updated": True,
+        "confirmation_email_sent": delivery.delivered,
+    }
 
 
 def authenticate_user(data: dict) -> dict:
@@ -103,6 +394,13 @@ def authenticate_user(data: dict) -> dict:
         raise AppError("Invalid email or password", status_code=401, code="INVALID_CREDENTIALS")
     if not user.is_active:
         raise AppError("Your account has been suspended", status_code=403, code="ACCOUNT_SUSPENDED")
+    if current_app.config.get("REQUIRE_EMAIL_VERIFICATION", True) and not user.email_verified:
+        raise AppError(
+            "Please verify your email address with the 6-digit OTP before signing in.",
+            status_code=403,
+            code="EMAIL_NOT_VERIFIED",
+            details={"email": user.email, "verification_required": True},
+        )
 
     canonical = canonicalize_role(user.role)
     access_token = create_access_token(

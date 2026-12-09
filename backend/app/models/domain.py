@@ -60,6 +60,9 @@ class Resource(db.Model):
     location = db.Column(db.String(255), nullable=False, index=True)
     allocation_strategy = db.Column(db.String(32), nullable=False)
     status = db.Column(db.String(20), nullable=False, default="active", server_default="active", index=True)
+    requires_approval = db.Column(db.Boolean, nullable=False, default=False, server_default="false")
+    price_per_unit = db.Column(db.Float, nullable=False, default=0.0, server_default="0")
+    maintenance_reason = db.Column(db.String(255), nullable=True)
     legacy_event_id = db.Column(
         db.Uuid(as_uuid=True),
         db.ForeignKey("events.id", ondelete="SET NULL"),
@@ -130,6 +133,9 @@ class Resource(db.Model):
             "location": self.location,
             "allocation_strategy": self.allocation_strategy,
             "status": self.status,
+            "requires_approval": self.requires_approval,
+            "price_per_unit": self.price_per_unit,
+            "maintenance_reason": self.maintenance_reason,
             "legacy_event_id": str(self.legacy_event_id) if self.legacy_event_id else None,
             "details": self.get_domain_details(),
             "availability": self.availability.to_dict() if self.availability else None,
@@ -184,6 +190,9 @@ class ResourceUnit(db.Model):
     unit_type = db.Column(db.String(40), nullable=False)
     is_ev_compatible = db.Column(db.Boolean, nullable=False, default=False, server_default="false")
     power_kw = db.Column(db.Float, nullable=True)
+    zone_label = db.Column(db.String(60), nullable=True)
+    is_covered = db.Column(db.Boolean, nullable=False, default=False, server_default="false")
+    is_accessible = db.Column(db.Boolean, nullable=False, default=False, server_default="false")
     status = db.Column(db.String(20), nullable=False, default="available", server_default="available", index=True)
     created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utcnow)
 
@@ -203,6 +212,9 @@ class ResourceUnit(db.Model):
             "unit_type": self.unit_type,
             "is_ev_compatible": self.is_ev_compatible,
             "power_kw": self.power_kw,
+            "zone_label": self.zone_label,
+            "is_covered": self.is_covered,
+            "is_accessible": self.is_accessible,
             "status": self.status,
             "created_at": to_iso_utc(self.created_at),
         }

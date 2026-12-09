@@ -4,6 +4,8 @@ import { MemoryRouter } from "react-router-dom";
 import EventCard from "../components/EventCard";
 import ResourceCard from "../components/ResourceCard";
 import NotFoundPage from "../pages/NotFoundPage";
+import EventSeatMap from "../components/selectors/EventSeatMap";
+import ComputeClusterSelector from "../components/selectors/ComputeClusterSelector";
 import { formatCountdown } from "../utils/formatters";
 import { getDomainMeta } from "../utils/domainMeta";
 
@@ -126,5 +128,56 @@ describe("NotFoundPage", () => {
     );
     expect(screen.getByText("Page not found")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Browse Events/i })).toBeInTheDocument();
+  });
+});
+
+describe("Interactive Domain Selectors", () => {
+  it("renders EventSeatMap states and prevents clicking booked or held seats", () => {
+    const onChange = vi.fn();
+    const seatMap = {
+      seats: [
+        { label: "A1", row: "A", number: 1, zone: "front", is_aisle: true, is_premium: true, is_accessible: true, state: "available" },
+        { label: "A2", row: "A", number: 2, zone: "front", is_aisle: false, is_premium: true, is_accessible: false, state: "held" },
+        { label: "A3", row: "A", number: 3, zone: "front", is_aisle: true, is_premium: false, is_accessible: false, state: "booked" },
+      ],
+    };
+
+    render(
+      <EventSeatMap seatMap={seatMap} selectedSeats={[]} onChangeSelectedSeats={onChange} />
+    );
+
+    const a1 = screen.getByRole("button", { name: /A1/i });
+    const a2 = screen.getByRole("button", { name: /A2/i });
+    const a3 = screen.getByRole("button", { name: /A3/i });
+
+    expect(a1).not.toBeDisabled();
+    expect(a2).toBeDisabled();
+    expect(a3).toBeDisabled();
+    a1.click();
+    expect(onChange).toHaveBeenCalledWith(["A1"]);
+  });
+
+  it("renders ComputeClusterSelector with live GPU counts", () => {
+    render(
+      <ComputeClusterSelector
+        details={{ gpu_model: "NVIDIA H100", total_gpu_count: 4, remaining_gpu_count: 3, vram_per_gpu_gb: 80 }}
+        gpuCount={1}
+        setGpuCount={vi.fn()}
+        vramGb={80}
+        setVramGb={vi.fn()}
+        cpuCores={16}
+        setCpuCores={vi.fn()}
+        ramGb={64}
+        setRamGb={vi.fn()}
+        storageGb={500}
+        setStorageGb={vi.fn()}
+        computeHours={4}
+        setComputeHours={vi.fn()}
+        jobPriority="normal"
+        setJobPriority={vi.fn()}
+      />
+    );
+    expect(screen.getByText(/NVIDIA H100/i)).toBeInTheDocument();
+    expect(screen.getByText(/3 \/ 4 GPUs Available/i)).toBeInTheDocument();
   });
 });

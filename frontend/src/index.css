@@ -3,7 +3,66 @@
 @tailwind utilities;
 
 @layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
   body {
-    @apply bg-slate-50 text-navy-900 font-sans;
+    @apply text-navy-900 font-sans overflow-x-hidden;
+    background-color: #f4f6ff;
+    background-image:
+      radial-gradient(at 0% 0%, rgba(99, 102, 241, 0.11) 0px, transparent 48%),
+      radial-gradient(at 100% 0%, rgba(139, 92, 246, 0.10) 0px, transparent 44%),
+      radial-gradient(at 50% 100%, rgba(59, 130, 246, 0.08) 0px, transparent 52%);
+    background-attachment: fixed;
+  }
+}
+
+.bg-dot-pattern {
+  background-image: radial-gradient(rgba(79, 70, 229, 0.14) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+
+.bg-hero-navy {
+  background: radial-gradient(circle at 18% 20%, rgba(99, 102, 241, 0.32), transparent 45%),
+    radial-gradient(circle at 82% 18%, rgba(124, 58, 237, 0.25), transparent 42%),
+    linear-gradient(135deg, #070b19 0%, #0f172a 48%, #1e1b4b 100%);
+}
+
+.glass-card {
+  @apply rounded-2xl border border-indigo-100/90 bg-white/90 backdrop-blur-md shadow-glass;
+}
+
+.glass-dark {
+  @apply rounded-2xl border border-indigo-400/20 bg-navy-900/75 backdrop-blur-md shadow-glow;
+}
+
+@keyframes subtleFloat {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+.animate-subtle-float {
+  animation: subtleFloat 7s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .animate-subtle-float {
+    animation: none !important;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }

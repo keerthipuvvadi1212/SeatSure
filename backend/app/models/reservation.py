@@ -112,6 +112,14 @@ class Reservation(db.Model):
     metadata_json = db.Column(db.JSON, nullable=False, default=dict)
     idempotency_key = db.Column(db.String(128), nullable=False)
     status = db.Column(db.String(20), nullable=False, default="confirmed", server_default="confirmed", index=True)
+    approval_status = db.Column(db.String(30), nullable=False, default="approved", server_default="approved", index=True)
+    approval_reason = db.Column(db.String(255), nullable=True)
+    approved_by = db.Column(db.Uuid(as_uuid=True), nullable=True)
+    checkin_token = db.Column(db.String(64), nullable=True, unique=True)
+    checked_in_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    checked_in_by = db.Column(db.Uuid(as_uuid=True), nullable=True)
+    rescheduled_count = db.Column(db.Integer, nullable=False, default=0, server_default="0")
+    maintenance_affected = db.Column(db.Boolean, nullable=False, default=False, server_default="false")
     created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utcnow)
 
     user = db.relationship("User", back_populates="reservations")
@@ -148,6 +156,12 @@ class Reservation(db.Model):
             "metadata": self.metadata_json or {},
             "idempotency_key": self.idempotency_key,
             "status": self.status,
+            "approval_status": self.approval_status,
+            "approval_reason": self.approval_reason,
+            "checkin_token": self.checkin_token,
+            "checked_in_at": to_iso_utc(self.checked_in_at),
+            "rescheduled_count": self.rescheduled_count,
+            "maintenance_affected": self.maintenance_affected,
             "created_at": to_iso_utc(self.created_at),
         }
 

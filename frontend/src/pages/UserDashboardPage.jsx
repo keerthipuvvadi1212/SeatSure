@@ -1,18 +1,35 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Ticket, Clock, Compass, ArrowRight, CheckCircle2, XCircle } from "lucide-react";
+import {
+  ArrowRight,
+  Bell,
+  CheckCircle2,
+  Clock,
+  Compass,
+  Sparkles,
+  Ticket,
+  Users,
+  XCircle,
+} from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
 import { bookingService } from "../services/bookingService";
 import { holdService } from "../services/holdService";
 import { reservationService } from "../services/reservationService";
 import { domainService } from "../services/domainService";
+import { innovationService } from "../services/innovationService";
 import { extractErrorMessage, formatEventDate, generateIdempotencyKey } from "../utils/formatters";
 import { getDomainMeta } from "../utils/domainMeta";
 import LoadingSpinner from "../components/LoadingSpinner";
 import EmptyState from "../components/EmptyState";
 import HoldCountdownBadge from "../components/HoldCountdownBadge";
 import StatusBadge from "../components/StatusBadge";
+import {
+  AnimatedNumber,
+  FadeSlideUp,
+  HoverLiftCard,
+  PageTransition,
+} from "../components/MotionPrimitives";
 
 export default function UserDashboardPage() {
   const { user } = useAuth();
@@ -23,24 +40,33 @@ export default function UserDashboardPage() {
   const [eventHolds, setEventHolds] = useState([]);
   const [eventBookings, setEventBookings] = useState([]);
   const [domains, setDomains] = useState([]);
+  const [recommendations, setRecommendations] = useState([]);
+  const [waitlistCount, setWaitlistCount] = useState(0);
+  const [groupCount, setGroupCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState(null);
   const [idemKeys, setIdemKeys] = useState({});
 
   const loadDashboard = useCallback(async () => {
     try {
-      const [rHolds, rList, eHolds, eBookings, doms] = await Promise.all([
+      const [rHolds, rList, eHolds, eBookings, doms, recsData, wl, grps] = await Promise.all([
         reservationService.listHolds(),
         reservationService.listMy(),
         holdService.list(),
         bookingService.listMy(),
         domainService.list(),
+        innovationService.getRecommendations().catch(() => ({ recommendations: [] })),
+        innovationService.listMyWaitlist().catch(() => []),
+        innovationService.listMyGroups().catch(() => []),
       ]);
       setResHolds(rHolds);
       setReservations(rList);
       setEventHolds(eHolds);
       setEventBookings(eBookings);
       setDomains(doms);
+      setRecommendations(recsData.recommendations || []);
+      setWaitlistCount((wl || []).filter((w) => ["waiting", "offered"].includes(w.status)).length);
+      setGroupCount((grps || []).length);
     } catch (err) {
       toast.error(extractErrorMessage(err, "Failed to load dashboard."));
     } finally {
@@ -107,60 +133,127 @@ export default function UserDashboardPage() {
   ];
 
   return (
-    <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
-      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+    <PageTransition className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+      <FadeSlideUp className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
-          <h1 className="text-2xl font-bold text-navy-900">Welcome back, {user?.full_name}</h1>
+          <h1 className="text-2xl font-bold text-navy-900 sm:text-3xl">
+            Welcome back, {user?.full_name}
+          </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Manage active timed holds, confirmed reservations, and browse all six reservation domains.
+            Manage active holds, confirmed QR passes, waitlist offers, and personalized recommendations.
           </p>
         </div>
         <div className="flex items-center gap-3">
           <Link
             to="/bookings"
-            className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-navy-900 hover:bg-slate-50"
+            className="rounded-xl border border-indigo-200 bg-white px-4 py-2 text-sm font-semibold text-navy-900 shadow-sm hover:bg-indigo-50"
           >
-            Reservation History
+            Reservations & QR Passes
           </Link>
           <Link
             to="/resources"
-            className="inline-flex items-center gap-1.5 rounded-xl bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:from-indigo-700 hover:to-violet-700"
           >
             Explore Resources <ArrowRight className="h-4 w-4" />
           </Link>
         </div>
-      </div>
+      </FadeSlideUp>
 
       {/* KPIs */}
-      <div className="mt-6 grid gap-4 sm:grid-cols-3">
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+      <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <HoverLiftCard className="glass-card rounded-2xl p-5 shadow-sm">
           <div className="flex items-center justify-between text-xs font-semibold uppercase text-slate-500">
             <span>Confirmed Reservations</span>
             <Ticket className="h-5 w-5 text-emerald-600" />
           </div>
-          <p className="mt-2 text-3xl font-extrabold text-navy-900">{allConfirmed.length}</p>
-        </div>
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <p className="mt-2 text-3xl font-extrabold text-navy-900">
+            <AnimatedNumber value={allConfirmed.length} />
+          </p>
+        </HoverLiftCard>
+        <HoverLiftCard className="glass-card rounded-2xl p-5 shadow-sm">
           <div className="flex items-center justify-between text-xs font-semibold uppercase text-slate-500">
             <span>Active Holds</span>
             <Clock className="h-5 w-5 text-amber-600" />
           </div>
-          <p className="mt-2 text-3xl font-extrabold text-navy-900">{activeHolds.length}</p>
-        </div>
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <p className="mt-2 text-3xl font-extrabold text-navy-900">
+            <AnimatedNumber value={activeHolds.length} />
+          </p>
+        </HoverLiftCard>
+        <HoverLiftCard className="glass-card rounded-2xl p-5 shadow-sm">
           <div className="flex items-center justify-between text-xs font-semibold uppercase text-slate-500">
-            <span>Active Domains</span>
-            <Compass className="h-5 w-5 text-brand-600" />
+            <span>Waitlist Watches</span>
+            <Bell className="h-5 w-5 text-indigo-600" />
           </div>
-          <p className="mt-2 text-3xl font-extrabold text-navy-900">{domains.length}</p>
-        </div>
+          <p className="mt-2 text-3xl font-extrabold text-navy-900">
+            <AnimatedNumber value={waitlistCount} />
+          </p>
+        </HoverLiftCard>
+        <HoverLiftCard className="glass-card rounded-2xl p-5 shadow-sm">
+          <div className="flex items-center justify-between text-xs font-semibold uppercase text-slate-500">
+            <span>Group Bookings</span>
+            <Users className="h-5 w-5 text-violet-600" />
+          </div>
+          <p className="mt-2 text-3xl font-extrabold text-navy-900">
+            <AnimatedNumber value={groupCount} />
+          </p>
+        </HoverLiftCard>
       </div>
 
+      {/* Smart Rule-Based Recommendations */}
+      {recommendations.length > 0 && (
+        <FadeSlideUp delay={0.05} className="mt-8 glass-card rounded-2xl p-6 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-indigo-600">
+                <Sparkles className="h-3.5 w-3.5" />
+                Rule-Based Smart Suggestions
+              </span>
+              <h2 className="mt-0.5 text-lg font-bold text-navy-900">Recommended For You</h2>
+            </div>
+            <Link to="/resources" className="text-xs font-semibold text-indigo-600 hover:underline">
+              Browse catalog →
+            </Link>
+          </div>
+          <div className="mt-4 grid gap-4 md:grid-cols-3">
+            {recommendations.slice(0, 3).map((rec) => {
+              const resObj = rec.resource || rec;
+              const meta = getDomainMeta(resObj.domain_slug);
+              return (
+                <Link
+                  key={resObj.id}
+                  to={`/resources/${resObj.id}`}
+                  className="rounded-xl border border-indigo-100 bg-white/80 p-4 transition hover:border-indigo-300 hover:shadow-md"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${meta.badgeClass}`}>
+                      {meta.shortLabel}
+                    </span>
+                    <span className="text-[11px] font-bold text-indigo-600">Score {rec.score}</span>
+                  </div>
+                  <p className="mt-2 text-sm font-bold text-navy-900">{resObj.title}</p>
+                  <p className="text-xs text-slate-500">{resObj.location}</p>
+                  <div className="mt-2.5 flex flex-wrap gap-1">
+                    {(rec.reasons || []).slice(0, 2).map((reason) => (
+                      <span
+                        key={reason}
+                        className="rounded bg-indigo-50 px-2 py-0.5 text-[10px] font-medium text-indigo-800"
+                      >
+                        {reason}
+                      </span>
+                    ))}
+                  </div>
+                </Link>
+              );
+            })}
+          </div>
+        </FadeSlideUp>
+      )}
+
       <div className="mt-8 grid gap-8 lg:grid-cols-2">
-        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+        <section className="glass-card rounded-2xl p-6 shadow-sm">
           <div className="flex items-center justify-between">
             <h2 className="text-lg font-bold text-navy-900">Active Timed Holds</h2>
-            <Link to="/bookings" className="text-xs font-semibold text-brand-600 hover:underline">
+            <Link to="/bookings" className="text-xs font-semibold text-indigo-600 hover:underline">
               View all
             </Link>
           </div>
@@ -175,7 +268,7 @@ export default function UserDashboardPage() {
               />
             ) : (
               activeHolds.map((hold) => (
-                <div key={hold.id} className="rounded-xl border border-amber-200 bg-amber-50/40 p-4">
+                <div key={hold.id} className="rounded-xl border border-amber-200 bg-amber-50/50 p-4">
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <p className="font-semibold text-navy-900">
@@ -213,10 +306,10 @@ export default function UserDashboardPage() {
           </div>
         </section>
 
-        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+        <section className="glass-card rounded-2xl p-6 shadow-sm">
           <div className="flex items-center justify-between">
             <h2 className="text-lg font-bold text-navy-900">Recent Confirmed Reservations</h2>
-            <Link to="/bookings" className="text-xs font-semibold text-brand-600 hover:underline">
+            <Link to="/bookings" className="text-xs font-semibold text-indigo-600 hover:underline">
               Full history
             </Link>
           </div>
@@ -225,16 +318,16 @@ export default function UserDashboardPage() {
               <EmptyState
                 icon={Ticket}
                 title="No confirmed reservations yet"
-                description="Confirmed reservations display their SS-reference code here."
+                description="Confirmed reservations display their SS-reference code and QR check-in pass."
                 actionLabel="Explore Domains"
                 actionTo="/domains"
               />
             ) : (
               allConfirmed.slice(0, 4).map((item) => (
-                <div key={item.id} className="flex items-center justify-between rounded-xl border border-slate-200 p-4">
+                <div key={item.id} className="flex items-center justify-between rounded-xl border border-slate-200 bg-white p-4">
                   <div>
                     <div className="flex items-center gap-2">
-                      <span className="font-mono text-xs font-bold text-brand-700">{item.reference_code}</span>
+                      <span className="font-mono text-xs font-bold text-indigo-700">{item.reference_code}</span>
                       <StatusBadge status={item.status} />
                     </div>
                     <p className="mt-1 text-sm font-semibold text-navy-900">
@@ -244,6 +337,12 @@ export default function UserDashboardPage() {
                       Qty {item.quantity} • {formatEventDate(item.slot_start || item.event_date || item.created_at)}
                     </p>
                   </div>
+                  <Link
+                    to="/bookings"
+                    className="rounded-lg bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                  >
+                    Pass
+                  </Link>
                 </div>
               ))
             )}
@@ -252,8 +351,11 @@ export default function UserDashboardPage() {
       </div>
 
       {/* Browse Domains Strip */}
-      <section className="mt-8 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-        <h2 className="text-lg font-bold text-navy-900">Quick Launch by Domain</h2>
+      <section className="mt-8 glass-card rounded-2xl p-6 shadow-sm">
+        <div className="flex items-center justify-between">
+          <h2 className="text-lg font-bold text-navy-900">Quick Launch by Domain</h2>
+          <Compass className="h-5 w-5 text-indigo-600" />
+        </div>
         <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {domains.map((dom) => {
             const meta = getDomainMeta(dom.slug);
@@ -262,7 +364,7 @@ export default function UserDashboardPage() {
               <Link
                 key={dom.id}
                 to={`/resources?domain=${dom.slug}`}
-                className="flex items-center gap-3 rounded-xl border border-slate-200 p-3.5 hover:border-brand-300 hover:bg-brand-50/20 transition"
+                className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white/80 p-3.5 hover:border-indigo-300 hover:bg-indigo-50/40 transition"
               >
                 <span className={`flex h-9 w-9 items-center justify-center rounded-lg border ${meta.badgeClass}`}>
                   <Icon className="h-4 w-4" />
@@ -276,6 +378,6 @@ export default function UserDashboardPage() {
           })}
         </div>
       </section>
-    </div>
+    </PageTransition>
   );
 }

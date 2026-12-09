@@ -12,6 +12,7 @@ from app.routes.bookings import bookings_bp
 from app.routes.domains import domains_bp
 from app.routes.events import events_bp
 from app.routes.holds import holds_bp
+from app.routes.innovations import innovations_bp
 from app.routes.organizer import organizer_bp
 from app.routes.provider import provider_bp
 from app.routes.reservations import reservations_bp
@@ -53,6 +54,7 @@ def create_app(config_name: str | None = None) -> Flask:
     app.register_blueprint(reservations_bp)
     app.register_blueprint(provider_bp)
     app.register_blueprint(admin_bp)
+    app.register_blueprint(innovations_bp)
 
     @app.get("/api/health")
     def health_check():
@@ -65,6 +67,7 @@ def create_app(config_name: str | None = None) -> Flask:
         """Seed canonical roles, 6 domain categories, and an optional admin user."""
         from app.models.user import Role, User, UserRole
         from app.services.seed_service import ensure_base_seed_data
+        from app.utils.time import utcnow
 
         ensure_base_seed_data()
         if admin_email and admin_password:
@@ -77,11 +80,15 @@ def create_app(config_name: str | None = None) -> Flask:
                     password_hash=generate_password_hash(admin_password),
                     role="admin",
                     is_active=True,
+                    email_verified=True,
+                    email_verified_at=utcnow(),
                 )
                 db.session.add(user)
                 db.session.flush()
             else:
                 user.role = "admin"
+                user.email_verified = True
+                user.email_verified_at = user.email_verified_at or utcnow()
             admin_role = Role.query.filter_by(name="admin").first()
             if admin_role and not UserRole.query.filter_by(user_id=user.id, role_id=admin_role.id).first():
                 db.session.add(UserRole(user_id=user.id, role_id=admin_role.id))

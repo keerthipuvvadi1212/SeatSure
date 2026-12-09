@@ -5,7 +5,9 @@ from app.models.domain import Resource
 from app.models.reservation import Reservation, ResourceAllocation, ResourceHold
 from app.models.user import User
 from app.services.audit_service import record_audit_log
+from app.services.notification_service import create_notification
 from app.services.reservation_engine.expiration_engine import release_allocation_inventory_in_tx
+from app.services.waitlist_service import notify_waitlist_on_release
 from app.utils.errors import AppError
 from app.utils.time import utcnow
 
@@ -73,6 +75,14 @@ def cancel_resource_hold(user: User, hold_id: uuid.UUID) -> dict:
         if allocation is not None and allocation.status != "released":
             release_allocation_inventory_in_tx(resource, allocation)
 
+        create_notification(
+            user.id,
+            "reservation_cancelled",
+            "Hold cancelled",
+            f"Your hold on {resource.title} was cancelled and inventory has been restored.",
+            entity_type="resource_hold",
+            entity_id=str(hold.id),
+        )
         record_audit_log(
             user.id,
             "hold.cancelled",
@@ -81,6 +91,7 @@ def cancel_resource_hold(user: User, hold_id: uuid.UUID) -> dict:
             {"resource_id": str(resource.id), "quantity": hold.quantity},
         )
         db.session.commit()
+        notify_waitlist_on_release(resource.id)
         return hold.to_dict()
     except AppError:
         raise
@@ -135,6 +146,14 @@ def cancel_reservation(user: User, reservation_id: uuid.UUID) -> dict:
         if allocation is not None and allocation.status != "released":
             release_allocation_inventory_in_tx(resource, allocation)
 
+        create_notification(
+            user.id,
+            "reservation_cancelled",
+            f"Reservation cancelled: {reservation.reference_code}",
+            f"Your reservation on {resource.title} was cancelled and inventory has been restored.",
+            entity_type="reservation",
+            entity_id=str(reservation.id),
+        )
         record_audit_log(
             user.id,
             "reservation.cancelled",
@@ -143,6 +162,7 @@ def cancel_reservation(user: User, reservation_id: uuid.UUID) -> dict:
             {"resource_id": str(resource.id), "reference_code": reservation.reference_code},
         )
         db.session.commit()
+        notify_waitlist_on_release(resource.id)
         return reservation.to_dict()
     except AppError:
         raise

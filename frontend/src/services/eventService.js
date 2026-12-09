@@ -13,6 +13,10 @@ export const eventService = {
     const res = await api.get(`/events/${eventId}/availability`);
     return res.data.data.availability;
   },
+  async getSeatMap(eventId) {
+    const res = await api.get(`/events/${eventId}/seat-map`);
+    return res.data.data.seat_map;
+  },
   async create(payload) {
     const res = await api.post("/events", payload);
     return res.data.data.event;

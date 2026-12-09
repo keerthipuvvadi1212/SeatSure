@@ -103,6 +103,8 @@ class User(db.Model):
     password_hash = db.Column(db.String(255), nullable=False)
     role = db.Column(db.String(20), nullable=False, default="user", server_default="user")
     is_active = db.Column(db.Boolean, nullable=False, default=True, server_default="true")
+    email_verified = db.Column(db.Boolean, nullable=False, default=False, server_default="true")
+    email_verified_at = db.Column(db.DateTime(timezone=True), nullable=True)
     created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utcnow)
 
     events = db.relationship("Event", back_populates="organizer", lazy="dynamic")
@@ -134,6 +136,8 @@ class User(db.Model):
             "canonical_role": canonicalize_role(self.role),
             "roles": self.get_role_names(),
             "is_active": self.is_active,
+            "email_verified": self.email_verified,
+            "email_verified_at": to_iso_utc(self.email_verified_at),
             "provider": self.provider_profile.to_dict() if self.provider_profile else None,
             "created_at": to_iso_utc(self.created_at),
         }

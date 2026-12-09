@@ -46,11 +46,17 @@ def _build_units_from_payload(
                 label = require_non_empty_string(item.get("label") or code, "label", max_length=120)
                 ev_flag = bool(item.get("is_ev_compatible", is_ev_compatible))
                 p_kw = float(item["power_kw"]) if item.get("power_kw") is not None else power_kw
+                z_lbl = item.get("zone_label")
+                cov = bool(item.get("is_covered", False))
+                acc = bool(item.get("is_accessible", False))
             else:
                 code = require_non_empty_string(str(item), "unit_code", max_length=64)
                 label = code
                 ev_flag = is_ev_compatible
                 p_kw = power_kw
+                z_lbl = None
+                cov = False
+                acc = False
             if code in seen_codes:
                 raise AppError(f"Duplicate unit code '{code}'", status_code=400, code="DUPLICATE_UNIT_CODE")
             seen_codes.add(code)
@@ -62,6 +68,9 @@ def _build_units_from_payload(
                     unit_type=unit_type,
                     is_ev_compatible=ev_flag,
                     power_kw=p_kw,
+                    zone_label=z_lbl,
+                    is_covered=cov,
+                    is_accessible=acc,
                     status="available",
                 )
             )
@@ -69,6 +78,7 @@ def _build_units_from_payload(
         count = parse_positive_int(default_count, "unit_count")
         if count > 200:
             raise AppError("Cannot create more than 200 individual units at once", status_code=400, code="VALIDATION_ERROR")
+        zone_cycle = ["Near Entrance", "Center", "Near Exit"]
         for idx in range(1, count + 1):
             code = f"{default_prefix}-{idx:02d}"
             units.append(
@@ -79,6 +89,9 @@ def _build_units_from_payload(
                     unit_type=unit_type,
                     is_ev_compatible=is_ev_compatible,
                     power_kw=power_kw,
+                    zone_label=zone_cycle[(idx - 1) % 3] if unit_type == "parking_slot" else None,
+                    is_covered=(idx % 2 == 1) if unit_type == "parking_slot" else False,
+                    is_accessible=(idx <= 2) if unit_type == "parking_slot" else False,
                     status="available",
                 )
             )
@@ -100,6 +113,14 @@ def create_resource(provider_user: User, data: dict) -> dict:
     location = require_non_empty_string(data.get("location"), "Location", max_length=255)
     details = data.get("details") if isinstance(data.get("details"), dict) else data
 
+    requires_approval = bool(data.get("requires_approval", False))
+    try:
+        price_per_unit = float(data.get("price_per_unit", 0.0) or 0.0)
+    except (TypeError, ValueError):
+        raise AppError("price_per_unit must be a number", status_code=400, code="VALIDATION_ERROR")
+    if price_per_unit < 0:
+        raise AppError("price_per_unit cannot be negative", status_code=400, code="VALIDATION_ERROR")
+
     resource = Resource(
         provider_id=provider.id,
         domain_id=domain.id,
@@ -107,6 +128,8 @@ def create_resource(provider_user: User, data: dict) -> dict:
         description=description,
         location=location,
         allocation_strategy=domain.allocation_strategy,
+        requires_approval=requires_approval,
+        price_per_unit=price_per_unit,
         status="active",
     )
     db.session.add(resource)

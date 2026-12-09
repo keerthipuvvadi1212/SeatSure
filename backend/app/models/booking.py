@@ -36,8 +36,12 @@ class Booking(db.Model):
         nullable=False,
     )
     quantity = db.Column(db.Integer, nullable=False)
+    seat_labels = db.Column(db.JSON, nullable=True)
     idempotency_key = db.Column(db.String(128), nullable=False)
     status = db.Column(db.String(20), nullable=False, default="confirmed", server_default="confirmed", index=True)
+    checkin_token = db.Column(db.String(64), nullable=True, unique=True)
+    checked_in_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    checked_in_by = db.Column(db.Uuid(as_uuid=True), nullable=True)
     created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utcnow)
 
     user = db.relationship("User", back_populates="bookings")
@@ -62,7 +66,10 @@ class Booking(db.Model):
             "event_date": to_iso_utc(self.event.event_date) if self.event else None,
             "hold_id": str(self.hold_id),
             "quantity": self.quantity,
+            "seat_labels": self.seat_labels or [],
             "idempotency_key": self.idempotency_key,
             "status": self.status,
+            "checkin_token": self.checkin_token,
+            "checked_in_at": to_iso_utc(self.checked_in_at),
             "created_at": to_iso_utc(self.created_at),
         }

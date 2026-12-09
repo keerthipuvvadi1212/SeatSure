@@ -4,6 +4,7 @@ from app.extensions import db
 from app.models.booking import Booking
 from app.models.event import Event
 from app.models.user import User
+from app.services.notification_service import create_notification
 from app.services.sync_helper import sync_legacy_event_availability
 from app.utils.errors import AppError
 
@@ -67,6 +68,14 @@ def cancel_booking(user: User, booking_id: uuid.UUID) -> dict:
         booking.status = "cancelled"
         event.remaining_seats += booking.quantity
         sync_legacy_event_availability(event)
+        create_notification(
+            user.id,
+            "reservation_cancelled",
+            f"Booking cancelled: {booking.reference_code}",
+            f"Your booking for {event.name} was cancelled and {booking.quantity} seat(s) were restored.",
+            entity_type="booking",
+            entity_id=str(booking.id),
+        )
         db.session.commit()
         return booking.to_dict()
     except AppError:

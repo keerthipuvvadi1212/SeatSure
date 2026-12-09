@@ -1,4 +1,7 @@
-def test_successful_registration_and_me(client):
+def test_successful_registration_requires_verification_then_me(app, client):
+    from app.models.auth_security import EmailOTP
+    from app.models.user import User
+
     res = client.post(
         "/api/auth/register",
         json={
@@ -13,9 +16,34 @@ def test_successful_registration_and_me(client):
     assert payload["success"] is True
     assert payload["data"]["user"]["email"] == "alice@example.com"
     assert payload["data"]["user"]["role"] == "user"
+    assert payload["data"]["verification_required"] is True
+    assert "access_token" not in payload["data"]
     assert "password_hash" not in payload["data"]["user"]
 
-    token = payload["data"]["access_token"]
+    # Login before verification is blocked with EMAIL_NOT_VERIFIED
+    unverified_login = client.post(
+        "/api/auth/login",
+        json={"email": "alice@example.com", "password": "Password123!"},
+    )
+    assert unverified_login.status_code == 403
+    assert unverified_login.get_json()["code"] == "EMAIL_NOT_VERIFIED"
+
+    # Mark email verified via OTP record presence and login
+    with app.app_context():
+        user = User.query.filter_by(email="alice@example.com").first()
+        otp = EmailOTP.query.filter_by(user_id=user.id).first()
+        assert otp is not None
+        user.email_verified = True
+        from app.extensions import db
+
+        db.session.commit()
+
+    login_res = client.post(
+        "/api/auth/login",
+        json={"email": "alice@example.com", "password": "Password123!"},
+    )
+    assert login_res.status_code == 200
+    token = login_res.get_json()["data"]["access_token"]
     me = client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
     assert me.status_code == 200
     assert me.get_json()["data"]["user"]["email"] == "alice@example.com"

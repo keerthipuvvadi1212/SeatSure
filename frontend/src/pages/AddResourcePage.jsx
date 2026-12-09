@@ -13,6 +13,8 @@ export default function AddResourcePage() {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [location, setLocation] = useState("");
+  const [pricePerUnit, setPricePerUnit] = useState(0);
+  const [requiresApproval, setRequiresApproval] = useState(false);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -126,6 +128,8 @@ export default function AddResourcePage() {
         title: title.trim(),
         description: description.trim(),
         location: location.trim(),
+        price_per_unit: Number(pricePerUnit) || 0,
+        requires_approval: Boolean(requiresApproval),
         details,
       });
       toast.success(`Published "${created.title}"!`);
@@ -147,7 +151,7 @@ export default function AddResourcePage() {
         Back to Provider Console
       </Link>
 
-      <div className="mt-5 rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 shadow-sm">
+      <div className="mt-5 glass-card rounded-2xl p-6 sm:p-8 shadow-md">
         <div className="flex items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-50 text-brand-600">
             <PlusCircle className="h-5 w-5" />
@@ -198,6 +202,29 @@ export default function AddResourcePage() {
           <div>
             <label className="block text-sm font-medium text-navy-900">Description</label>
             <textarea rows={3} required value={description} onChange={(e) => setDescription(e.target.value)} className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm" />
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="block text-sm font-medium text-navy-900">Price Per Unit (USD, optional)</label>
+              <input
+                type="number"
+                min={0}
+                step="0.01"
+                value={pricePerUnit}
+                onChange={(e) => setPricePerUnit(e.target.value)}
+                className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
+              />
+            </div>
+            <label className="flex items-center gap-2.5 self-end rounded-xl border border-indigo-100 bg-indigo-50/60 px-4 py-2.5 text-xs font-semibold text-navy-900 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={requiresApproval}
+                onChange={(e) => setRequiresApproval(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 text-indigo-600"
+              />
+              Require provider approval before check-in
+            </label>
           </div>
 
           {/* Domain-specific Configuration */}

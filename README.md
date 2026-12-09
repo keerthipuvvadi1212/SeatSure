@@ -30,8 +30,16 @@ SeatSure is a production-style, database-driven reservation platform supporting 
 1. **G1 – Zero Overselling**: Every reservation hold acquires PostgreSQL `SELECT ... FOR UPDATE` locks in strict order (`Resource` → `Availability` / `Compute` / `ResourceUnit` → `ResourceHold`/`ResourceAllocation`). Database `CHECK` constraints enforce `remaining >= 0` across seats, compute metrics, and dock capacities.
 2. **G2 – Automatic Hold Expiration**: Default 120s hold TTL (configurable per domain by Admin). Enforced via both lazy in-transaction expiration and a background daemon sweeper across legacy `holds` and multi-domain `resource_holds`.
 3. **G3 – Database-Enforced Idempotency**: `bookings`, `reservations`, and `idempotency_records` enforce uniqueness on `(user_id, idempotency_key)` and `(hold_id)`. Retries return the original reservation; reusing a key for a different hold returns `409 Conflict`.
-4. **G4 – Server-Side Authorization**: Identity and roles come exclusively from validated JWTs (`get_jwt_identity()`), with server-side ownership, provider approval, and admin checks (`401`/`403`).
-5. **G5 – Inventory Reconciliation**: Verified across quantity counters, 5-metric compute pools, and zero-overlap unit time-slots.
+4. **G4 – Server-Side Authorization**: Identity and roles come exclusively from validated JWTs (`get_jwt_identity()`), with server-side ownership, provider approval, email-verification check, and admin guards (`401`/`403`).
+5. **G5 – Inventory Reconciliation**: Verified across quantity counters, 5-metric compute pools, seat-map allocations, and zero-overlap unit time-slots.
+
+---
+
+## Security & Innovation Features
+
+- **Registration 6-Digit Email OTP & Password Reset**: Salted/hashed OTPs with 5-minute TTL, 60-second resend cooldown, max 5 attempts (`429`), plus SHA-256 single-use password reset tokens (`15-minute` expiry, generic anti-enumeration responses) delivered via configurable SMTP (`smtplib`).
+- **Interactive Domain-Specific Selectors**: Row/zone/accessibility venue seat map (`event_booking`), visual GPU cluster node & compatibility selector (`ai_gpu_compute`), fast-charger port/duration selector (`ev_charging`), laboratory bench & supervisor approval selector (`lab_equipment`), entrance/EV/covered/ADA bay map (`smart_parking`), and fleet loading-dock bay selector (`warehouse_logistics`).
+- **Innovative Operations**: Rule-based resource recommendations with explanations (explicitly non-ML), Smart Waitlist release offers & claiming, Group Reservations cohort holds, Flexible Rescheduling preserving original slots on conflicts, Real-time Notification Bell (`15s` polling + read endpoints), Maintenance-aware availability & consumer alerts, Provider approval workflow, Cryptographic QR Smart Check-In (`qrcode.react` + `/api/checkin/verify`), and statistical Demand & Green Telemetry analytics.
 
 ---
 
@@ -43,6 +51,12 @@ SeatSure is a production-style, database-driven reservation platform supporting 
 - `POST /api/events/:id/holds`, `GET /api/holds`, `GET /api/holds/:id`, `POST /api/holds/:id/confirm`, `POST /api/holds/:id/cancel`
 - `GET /api/bookings/my`, `GET /api/bookings/:id`, `POST /api/bookings/:id/cancel`
 - `GET /api/organizer/dashboard`, `GET /api/organizer/events`
+
+### Auth Enhancements & Innovation APIs
+- **Auth Security**: `POST /api/auth/verify-email`, `POST /api/auth/resend-otp`, `POST /api/auth/forgot-password`, `POST /api/auth/reset-password`
+- **Seat Map & Recommendations**: `GET /api/events/:id/seat-map`, `GET /api/recommendations`
+- **Waitlist & Groups**: `POST /api/resources/:id/waitlist`, `GET /api/waitlist/my`, `POST /api/waitlist/:id/claim`, `POST /api/waitlist/:id/cancel`, `POST /api/groups`, `GET /api/groups/my`, `POST /api/groups/:id/respond`, `POST /api/groups/:id/confirm`, `POST /api/groups/:id/cancel`
+- **Reschedule, Notifications, Check-In & Analytics**: `POST /api/reservations/:id/reschedule`, `GET /api/notifications`, `PATCH /api/notifications/:id/read`, `POST /api/notifications/read-all`, `POST /api/provider/resources/:id/maintenance`, `POST /api/provider/reservations/:id/decision`, `POST /api/checkin/verify`, `GET /api/analytics/demand`, `GET /api/analytics/green`
 
 ### Multi-Domain, Provider & Admin APIs
 - **Domains**: `GET /api/domains`, `GET /api/domains/:slug`

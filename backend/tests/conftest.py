@@ -66,6 +66,8 @@ def clean_database(request):
                 "idempotency_records, reservations, resource_holds, time_slots, resource_units, "
                 "resource_availability, event_details, compute_resource_details, ev_charging_details, "
                 "lab_equipment_details, parking_facility_details, warehouse_dock_details, "
+                "waitlist_entries, group_participants, group_reservations, notifications, "
+                "maintenance_windows, email_otps, password_reset_tokens, "
                 "resources, providers, user_roles, users CASCADE"
             )
         )
@@ -83,7 +85,7 @@ def client(app):
 
 
 @pytest.fixture()
-def register_and_login(client):
+def register_and_login(app, client):
     def _helper(full_name: str, email: str, password: str = "StrongPass123!", role: str = "user"):
         res = client.post(
             "/api/auth/register",
@@ -95,7 +97,18 @@ def register_and_login(client):
             },
         )
         assert res.status_code == 201, res.get_json()
-        data = res.get_json()["data"]
+        with app.app_context():
+            user = User.query.filter_by(email=email.strip().lower()).first()
+            assert user is not None
+            user.email_verified = True
+            db.session.commit()
+
+        login_res = client.post(
+            "/api/auth/login",
+            json={"email": email, "password": password},
+        )
+        assert login_res.status_code == 200, login_res.get_json()
+        data = login_res.get_json()["data"]
         token = data["access_token"]
         return data["user"], {"Authorization": f"Bearer {token}"}
 
@@ -113,6 +126,7 @@ def create_admin_headers(app):
                 password_hash=generate_password_hash("AdminPass123!"),
                 role="admin",
                 is_active=True,
+                email_verified=True,
             )
             db.session.add(admin)
             db.session.flush()

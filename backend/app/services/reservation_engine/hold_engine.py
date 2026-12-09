@@ -1,6 +1,6 @@
 import uuid
 from datetime import timedelta
-from sqlalchemy import and_, select
+from sqlalchemy import and_, func, select
 from app.extensions import db
 from app.models.domain import DomainCategory, Resource, ResourceAvailability, ResourceUnit
 from app.models.domain_details import (
@@ -16,6 +16,7 @@ from app.models.reservation import ResourceAllocation, ResourceHold
 from app.models.user import User
 from app.services.audit_service import record_audit_log
 from app.services.reservation_engine.expiration_engine import expire_stale_resource_holds_in_tx
+from app.services.seat_map_service import validate_seat_labels_in_tx
 from app.utils.errors import AppError
 from app.utils.time import utcnow
 from app.utils.validators import parse_iso_datetime, parse_positive_int, parse_uuid, require_non_empty_string
@@ -46,6 +47,9 @@ def _select_and_lock_non_overlapping_unit(
     unit_id: uuid.UUID | None = None,
     unit_code: str | None = None,
     require_ev: bool = False,
+    require_covered: bool = False,
+    require_accessible: bool = False,
+    zone_preference: str | None = None,
 ) -> ResourceUnit:
     query = select(ResourceUnit).where(ResourceUnit.resource_id == resource.id)
     if unit_id is not None:
@@ -54,6 +58,12 @@ def _select_and_lock_non_overlapping_unit(
         query = query.where(ResourceUnit.unit_code == unit_code.strip())
     if require_ev:
         query = query.where(ResourceUnit.is_ev_compatible.is_(True))
+    if require_covered:
+        query = query.where(ResourceUnit.is_covered.is_(True))
+    if require_accessible:
+        query = query.where(ResourceUnit.is_accessible.is_(True))
+    if zone_preference:
+        query = query.where(ResourceUnit.zone_label.ilike(f"%{zone_preference.strip()}%"))
 
     candidates = (
         db.session.execute(query.order_by(ResourceUnit.unit_code.asc()).with_for_update().execution_options(populate_existing=True))
@@ -116,6 +126,22 @@ def create_resource_hold(user: User, resource_id: uuid.UUID, data: dict) -> dict
 
         expire_stale_resource_holds_in_tx(resource, now=now)
 
+        # Abuse protection: cap active unconfirmed holds per user per resource
+        active_user_holds = db.session.execute(
+            select(func.count(ResourceHold.id)).where(
+                ResourceHold.user_id == user.id,
+                ResourceHold.resource_id == resource.id,
+                ResourceHold.status == "active",
+            )
+        ).scalar_one()
+        if active_user_holds >= 5:
+            db.session.rollback()
+            raise AppError(
+                "You have reached the maximum concurrent active holds (5) for this resource. Please confirm or cancel an existing hold.",
+                status_code=429,
+                code="HOLD_ABUSE_LIMIT",
+            )
+
         ttl_seconds = int(domain.default_hold_ttl_seconds or 120)
         expires_at = now + timedelta(seconds=ttl_seconds)
         strategy = resource.allocation_strategy
@@ -152,6 +178,15 @@ def create_resource_hold(user: User, resource_id: uuid.UUID, data: dict) -> dict
                     code="INSUFFICIENT_CAPACITY",
                 )
 
+            seat_labels = None
+            if resource.legacy_event_id and data.get("seat_labels") is not None:
+                seat_labels = validate_seat_labels_in_tx(
+                    resource.legacy_event_id,
+                    avail.total_capacity,
+                    data.get("seat_labels"),
+                    quantity,
+                )
+
             avail.remaining_capacity -= quantity
             avail.updated_at = now
             if resource.legacy_event_id:
@@ -171,6 +206,7 @@ def create_resource_hold(user: User, resource_id: uuid.UUID, data: dict) -> dict
 
             metadata = {
                 "ticket_category": data.get("ticket_category") or (ev_detail.ticket_category if ev_detail else "General"),
+                "seat_labels": seat_labels or [],
             }
 
         elif strategy == "compute":
@@ -285,6 +321,9 @@ def create_resource_hold(user: User, resource_id: uuid.UUID, data: dict) -> dict
                 unit_id=requested_unit_id,
                 unit_code=requested_unit_code,
                 require_ev=require_ev,
+                require_covered=bool(data.get("require_covered", False)),
+                require_accessible=bool(data.get("require_accessible", False)),
+                zone_preference=data.get("zone_preference"),
             )
             chosen_unit_id = unit.id
 

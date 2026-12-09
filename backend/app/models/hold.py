@@ -21,6 +21,7 @@ class Hold(db.Model):
         index=True,
     )
     quantity = db.Column(db.Integer, nullable=False)
+    seat_labels = db.Column(db.JSON, nullable=True)
     status = db.Column(db.String(20), nullable=False, default="active", server_default="active", index=True)
     expires_at = db.Column(db.DateTime(timezone=True), nullable=False)
     created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utcnow)
@@ -47,6 +48,7 @@ class Hold(db.Model):
             "event_location": self.event.location if self.event else None,
             "event_date": to_iso_utc(self.event.event_date) if self.event else None,
             "quantity": self.quantity,
+            "seat_labels": self.seat_labels or [],
             "status": self.status,
             "expires_at": to_iso_utc(self.expires_at),
             "created_at": to_iso_utc(self.created_at),

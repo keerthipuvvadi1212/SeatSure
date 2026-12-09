@@ -8,6 +8,7 @@ from app.models.event import Event
 from app.models.reservation import ResourceAllocation, ResourceHold
 from app.services.audit_service import record_audit_log
 from app.services.expiration_service import sweep_expired_holds as sweep_legacy_event_holds
+from app.services.notification_service import create_notification
 from app.utils.time import utcnow
 
 
@@ -103,6 +104,14 @@ def expire_stale_resource_holds_in_tx(resource: Resource, now: datetime | None =
         )
         if alloc is not None and alloc.status != "released":
             release_allocation_inventory_in_tx(resource, alloc)
+        create_notification(
+            hold.user_id,
+            "hold_expired",
+            f"Hold expired: {resource.title}",
+            f"Your temporary hold on {resource.title} expired after TTL and inventory was released.",
+            entity_type="resource_hold",
+            entity_id=str(hold.id),
+        )
         record_audit_log(
             None,
             "hold.expired",

@@ -1,6 +1,7 @@
+import secrets
 import uuid
 from datetime import timedelta
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from app.extensions import db
 from app.models.booking import Booking
@@ -8,6 +9,8 @@ from app.models.event import Event
 from app.models.hold import Hold
 from app.models.user import User
 from app.services.expiration_service import expire_stale_holds_for_event, expire_stale_holds_for_event_in_tx
+from app.services.notification_service import create_notification
+from app.services.seat_map_service import validate_seat_labels_in_tx
 from app.services.sync_helper import sync_legacy_event_availability
 from app.utils.errors import AppError
 from app.utils.time import utcnow
@@ -41,6 +44,21 @@ def create_hold(user: User, event_id: uuid.UUID, data: dict, ttl_seconds: int = 
 
         expire_stale_holds_for_event_in_tx(event, now=now)
 
+        active_user_holds = db.session.execute(
+            select(func.count(Hold.id)).where(
+                Hold.user_id == user.id,
+                Hold.event_id == event.id,
+                Hold.status == "active",
+            )
+        ).scalar_one()
+        if active_user_holds >= 5:
+            db.session.rollback()
+            raise AppError(
+                "You have reached the maximum concurrent active holds (5) for this event.",
+                status_code=429,
+                code="HOLD_ABUSE_LIMIT",
+            )
+
         if event.event_date <= now:
             db.session.rollback()
             raise AppError("Cannot hold seats for an event that has already started or ended", status_code=409, code="EVENT_ENDED")
@@ -53,12 +71,20 @@ def create_hold(user: User, event_id: uuid.UUID, data: dict, ttl_seconds: int = 
                 code="INSUFFICIENT_SEATS",
             )
 
+        seat_labels = validate_seat_labels_in_tx(
+            event.id,
+            event.capacity,
+            data.get("seat_labels"),
+            quantity,
+        )
+
         event.remaining_seats -= quantity
         sync_legacy_event_availability(event)
         hold = Hold(
             user_id=user.id,
             event_id=event.id,
             quantity=quantity,
+            seat_labels=seat_labels,
             status="active",
             expires_at=now + timedelta(seconds=ttl_seconds),
         )
@@ -197,10 +223,21 @@ def confirm_hold(user: User, hold_id: uuid.UUID, idempotency_key: str) -> tuple[
             event_id=event.id,
             hold_id=hold.id,
             quantity=hold.quantity,
+            seat_labels=hold.seat_labels,
             idempotency_key=cleaned_key,
             status="confirmed",
+            checkin_token=secrets.token_urlsafe(24),
         )
         db.session.add(booking)
+        db.session.flush()
+        create_notification(
+            user.id,
+            "reservation_confirmed",
+            f"Booking confirmed: {booking.reference_code}",
+            f"Your {booking.quantity} seat(s) for {event.name} are confirmed.",
+            entity_type="booking",
+            entity_id=str(booking.id),
+        )
         db.session.commit()
         return booking.to_dict(), False
 

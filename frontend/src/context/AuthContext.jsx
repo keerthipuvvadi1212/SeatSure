@@ -54,8 +54,19 @@ export function AuthProvider({ children }) {
 
   const register = useCallback(async (payload) => {
     const data = await authService.register(payload);
-    localStorage.setItem("seatsure_token", data.access_token);
-    setUser(data.user);
+    if (data.access_token) {
+      localStorage.setItem("seatsure_token", data.access_token);
+      setUser(data.user);
+    }
+    return data;
+  }, []);
+
+  const verifyEmail = useCallback(async (payload) => {
+    const data = await authService.verifyEmail(payload);
+    if (data.access_token) {
+      localStorage.setItem("seatsure_token", data.access_token);
+      setUser(data.user);
+    }
     return data.user;
   }, []);
 
@@ -78,10 +89,11 @@ export function AuthProvider({ children }) {
       isOrganizer: canonicalRole === "provider" || roles.includes("provider"),
       login,
       register,
+      verifyEmail,
       logout,
       refreshUser: loadSession,
     };
-  }, [user, loading, login, register, logout, loadSession]);
+  }, [user, loading, login, register, verifyEmail, logout, loadSession]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

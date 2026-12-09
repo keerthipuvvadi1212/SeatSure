@@ -1,21 +1,35 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
+  AlertTriangle,
   ArrowLeft,
+  BellPlus,
   CheckCircle2,
   MapPin,
   RefreshCw,
+  ShieldAlert,
   ShieldCheck,
+  Users,
+  X,
   XCircle,
 } from "lucide-react";
 import { resourceService } from "../services/resourceService";
 import { reservationService } from "../services/reservationService";
+import { eventService } from "../services/eventService";
+import { innovationService } from "../services/innovationService";
 import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
 import { extractErrorMessage, formatEventDate, generateIdempotencyKey } from "../utils/formatters";
 import { getDomainMeta } from "../utils/domainMeta";
 import LoadingSpinner from "../components/LoadingSpinner";
 import HoldCountdownBadge from "../components/HoldCountdownBadge";
+import EventSeatMap from "../components/selectors/EventSeatMap";
+import ComputeClusterSelector from "../components/selectors/ComputeClusterSelector";
+import EvStationSelector from "../components/selectors/EvStationSelector";
+import LabEquipmentSelector from "../components/selectors/LabEquipmentSelector";
+import ParkingLayoutSelector from "../components/selectors/ParkingLayoutSelector";
+import WarehouseDockSelector from "../components/selectors/WarehouseDockSelector";
+import { FadeSlideUp, PageTransition } from "../components/MotionPrimitives";
 
 function defaultFutureLocal(hoursAhead = 2) {
   const dt = new Date(Date.now() + hoursAhead * 3600 * 1000);
@@ -33,12 +47,15 @@ export default function ResourceDetailsPage() {
   const navigate = useNavigate();
 
   const [resource, setResource] = useState(null);
+  const [seatMap, setSeatMap] = useState(null);
+  const [selectedSeats, setSelectedSeats] = useState([]);
   const [activeHold, setActiveHold] = useState(null);
   const [holdIdemKey, setHoldIdemKey] = useState("");
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [joiningWaitlist, setJoiningWaitlist] = useState(false);
 
   // Domain-specific hold state
   const [quantity, setQuantity] = useState(1);
@@ -64,11 +81,26 @@ export default function ResourceDetailsPage() {
   const [loadingMins, setLoadingMins] = useState(45);
   const [unloadingMins, setUnloadingMins] = useState(45);
 
+  // Group reservation modal state
+  const [showGroupModal, setShowGroupModal] = useState(false);
+  const [groupName, setGroupName] = useState("");
+  const [groupSeats, setGroupSeats] = useState(2);
+  const [groupEmails, setGroupEmails] = useState("");
+  const [creatingGroup, setCreatingGroup] = useState(false);
+
   const loadResource = useCallback(async () => {
     setLoading(true);
     try {
       const detail = await resourceService.getById(id);
       setResource(detail);
+
+      if (detail.domain_slug === "event_booking" && detail.legacy_event_id) {
+        const mapData = await eventService.getSeatMap(detail.legacy_event_id).catch(() => null);
+        setSeatMap(mapData);
+      } else {
+        setSeatMap(null);
+      }
+
       if (detail.details?.vram_per_gpu_gb) {
         setVramGb(detail.details.vram_per_gpu_gb);
       }
@@ -107,20 +139,14 @@ export default function ResourceDetailsPage() {
     loadResource();
   }, [loadResource]);
 
-  const handleCreateHold = async (e) => {
-    e.preventDefault();
-    if (!isAuthenticated) {
-      navigate("/login", { state: { from: { pathname: `/resources/${id}` } } });
-      return;
-    }
-
-    let payload = {};
+  const buildDomainPayload = () => {
     const slug = resource.domain_slug;
-
     if (slug === "event_booking") {
-      payload = { quantity: Number(quantity) };
-    } else if (slug === "ai_gpu_compute") {
-      payload = {
+      const qty = selectedSeats.length > 0 ? selectedSeats.length : Number(quantity);
+      return selectedSeats.length > 0 ? { quantity: qty, seat_labels: selectedSeats } : { quantity: qty };
+    }
+    if (slug === "ai_gpu_compute") {
+      return {
         gpu_count: Number(gpuCount),
         vram_gb: Number(vramGb),
         cpu_cores: Number(cpuCores),
@@ -129,22 +155,25 @@ export default function ResourceDetailsPage() {
         compute_duration_hours: Number(computeHours),
         job_priority: jobPriority,
       };
-    } else if (slug === "ev_charging" || slug === "lab_equipment") {
-      payload = {
+    }
+    if (slug === "ev_charging" || slug === "lab_equipment") {
+      return {
         unit_id: unitId || undefined,
         slot_start: new Date(slotStart).toISOString(),
         duration_minutes: Number(durationMins),
       };
-    } else if (slug === "smart_parking") {
-      payload = {
+    }
+    if (slug === "smart_parking") {
+      return {
         unit_id: unitId || undefined,
         entry_time: new Date(slotStart).toISOString(),
         exit_time: new Date(slotEnd).toISOString(),
         vehicle_type: vehicleType,
         require_ev: requireEv,
       };
-    } else if (slug === "warehouse_logistics") {
-      payload = {
+    }
+    if (slug === "warehouse_logistics") {
+      return {
         unit_id: unitId || undefined,
         arrival_time: new Date(slotStart).toISOString(),
         loading_duration_minutes: Number(loadingMins),
@@ -154,11 +183,22 @@ export default function ResourceDetailsPage() {
         quantity: Number(quantity),
       };
     }
+    return { quantity: Number(quantity) };
+  };
 
+  const handleCreateHold = async (e) => {
+    e.preventDefault();
+    if (!isAuthenticated) {
+      navigate("/login", { state: { from: { pathname: `/resources/${id}` } } });
+      return;
+    }
+
+    const payload = buildDomainPayload();
     setSubmitting(true);
     try {
       const hold = await resourceService.hold(id, payload);
       setActiveHold(hold);
+      setSelectedSeats([]);
       setHoldIdemKey(generateIdempotencyKey());
       toast.success(`Hold created! Confirm within ${resource.default_hold_ttl_seconds || 120}s.`);
       await loadResource();
@@ -202,6 +242,66 @@ export default function ResourceDetailsPage() {
     }
   };
 
+  const handleJoinWaitlist = async () => {
+    if (!isAuthenticated) {
+      navigate("/login", { state: { from: { pathname: `/resources/${id}` } } });
+      return;
+    }
+    setJoiningWaitlist(true);
+    try {
+      const wlPayload = { requested_quantity: Number(quantity) || 1 };
+      if (
+        slotStart &&
+        ["ev_charging", "lab_equipment", "smart_parking", "warehouse_logistics"].includes(resource.domain_slug)
+      ) {
+        const startIso = new Date(slotStart).toISOString();
+        const endDate =
+          resource.domain_slug === "smart_parking" && slotEnd
+            ? new Date(slotEnd)
+            : new Date(new Date(slotStart).getTime() + (Number(durationMins) || 60) * 60000);
+        wlPayload.slot_start = startIso;
+        wlPayload.slot_end = endDate.toISOString();
+      }
+      await innovationService.joinWaitlist(id, wlPayload);
+      toast.success("Added to Smart Waitlist! You will be notified as soon as capacity opens.");
+    } catch (err) {
+      toast.error(extractErrorMessage(err, "Unable to join waitlist."));
+    } finally {
+      setJoiningWaitlist(false);
+    }
+  };
+
+  const handleCreateGroup = async (e) => {
+    e.preventDefault();
+    if (!isAuthenticated) {
+      navigate("/login", { state: { from: { pathname: `/resources/${id}` } } });
+      return;
+    }
+    setCreatingGroup(true);
+    try {
+      const emails = groupEmails
+        .split(/[,\n]/)
+        .map((item) => item.trim())
+        .filter(Boolean);
+      const holdParams = buildDomainPayload();
+      holdParams.quantity = Number(groupSeats);
+      await innovationService.createGroup({
+        resource_id: id,
+        group_name: groupName.trim(),
+        total_seats: Number(groupSeats),
+        participant_emails: emails,
+        hold_params: holdParams,
+      });
+      toast.success("Group reservation created! Invitations sent to participants.");
+      setShowGroupModal(false);
+      navigate("/bookings");
+    } catch (err) {
+      toast.error(extractErrorMessage(err, "Unable to create group reservation."));
+    } finally {
+      setCreatingGroup(false);
+    }
+  };
+
   if (loading || !resource) {
     return <LoadingSpinner label="Loading resource specifications..." />;
   }
@@ -209,10 +309,12 @@ export default function ResourceDetailsPage() {
   const meta = getDomainMeta(resource.domain_slug);
   const Icon = meta.icon;
   const d = resource.details || {};
+  const isMaintenance = resource.status === "maintenance";
+  const remainingCap = resource.availability?.remaining_capacity ?? 0;
 
   return (
-    <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
-      <div className="flex items-center justify-between">
+    <PageTransition className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <Link
           to={`/resources?domain=${resource.domain_slug}`}
           className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-600 hover:text-navy-900"
@@ -220,20 +322,44 @@ export default function ResourceDetailsPage() {
           <ArrowLeft className="h-4 w-4" />
           Back to {meta.shortLabel}
         </Link>
-        <button
-          type="button"
-          onClick={loadResource}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-navy-900 hover:bg-slate-50"
-        >
-          <RefreshCw className="h-3.5 w-3.5 text-brand-600" />
-          Sync Inventory
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowGroupModal(true)}
+            disabled={isMaintenance}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50/70 px-3.5 py-2 text-xs font-semibold text-indigo-800 hover:bg-indigo-100 disabled:opacity-50"
+          >
+            <Users className="h-3.5 w-3.5" />
+            Group Booking
+          </button>
+          <button
+            type="button"
+            onClick={loadResource}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-navy-900 hover:bg-slate-50"
+          >
+            <RefreshCw className="h-3.5 w-3.5 text-indigo-600" />
+            Sync Inventory
+          </button>
+        </div>
       </div>
 
+      {isMaintenance && (
+        <div className="mt-5 flex items-start gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 shadow-sm">
+          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
+          <div>
+            <p className="font-bold">Scheduled Maintenance Active</p>
+            <p className="mt-0.5 text-xs">
+              {resource.maintenance_reason ||
+                "This resource is temporarily under maintenance and new reservations are paused."}
+            </p>
+          </div>
+        </div>
+      )}
+
       <div className="mt-6 grid gap-8 lg:grid-cols-12">
-        {/* Details Column */}
+        {/* Details + Interactive Domain Selector */}
         <div className="space-y-6 lg:col-span-7">
-          <div className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 shadow-sm">
+          <FadeSlideUp className="glass-card rounded-2xl p-6 sm:p-8 shadow-sm">
             <div className="flex flex-wrap items-center gap-2">
               <span
                 className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${meta.badgeClass}`}
@@ -245,101 +371,145 @@ export default function ResourceDetailsPage() {
                 <ShieldCheck className="h-3.5 w-3.5" />
                 {resource.reconciliation?.reconciled ? "Inventory Reconciled" : "Syncing"}
               </span>
+              {resource.requires_approval && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-800">
+                  <ShieldAlert className="h-3.5 w-3.5" />
+                  Provider Approval Required
+                </span>
+              )}
             </div>
 
             <h1 className="mt-4 text-2xl font-extrabold text-navy-900 sm:text-3xl">
               {resource.title}
             </h1>
             <p className="mt-2 flex items-center gap-2 text-sm text-slate-600">
-              <MapPin className="h-4 w-4 text-brand-600" />
+              <MapPin className="h-4 w-4 text-indigo-600" />
               {resource.location} • Provider: <strong>{resource.provider_name}</strong>
+              {resource.price_per_unit > 0 && (
+                <span className="ml-2 rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-bold text-indigo-700">
+                  ${Number(resource.price_per_unit).toFixed(2)} / unit
+                </span>
+              )}
             </p>
             <p className="mt-4 whitespace-pre-line text-sm leading-relaxed text-slate-700">
               {resource.description}
             </p>
+          </FadeSlideUp>
 
-            {/* Domain-specific Specifications */}
-            <div className="mt-6 grid gap-3 rounded-xl border border-slate-100 bg-slate-50 p-4 text-xs sm:grid-cols-2">
-              {resource.domain_slug === "event_booking" && (
-                <>
-                  <div><span className="text-slate-500">Event Type:</span> <strong className="capitalize">{d.event_type}</strong></div>
-                  <div><span className="text-slate-500">Ticket Category:</span> <strong>{d.ticket_category}</strong></div>
-                  <div><span className="text-slate-500">Date:</span> <strong>{formatEventDate(d.event_date)}</strong></div>
-                  <div><span className="text-slate-500">Seats Open:</span> <strong>{resource.availability?.remaining_capacity} / {resource.availability?.total_capacity}</strong></div>
-                </>
-              )}
-              {resource.domain_slug === "ai_gpu_compute" && (
-                <>
-                  <div><span className="text-slate-500">GPU Model:</span> <strong>{d.gpu_model}</strong></div>
-                  <div><span className="text-slate-500">GPUs Available:</span> <strong>{d.remaining_gpu_count} / {d.total_gpu_count}</strong></div>
-                  <div><span className="text-slate-500">VRAM Available:</span> <strong>{d.remaining_vram_gb} / {d.total_vram_gb} GB</strong></div>
-                  <div><span className="text-slate-500">CPU Cores:</span> <strong>{d.remaining_cpu_cores} / {d.total_cpu_cores}</strong></div>
-                  <div><span className="text-slate-500">RAM Available:</span> <strong>{d.remaining_ram_gb} / {d.total_ram_gb} GB</strong></div>
-                  <div><span className="text-slate-500">Storage Available:</span> <strong>{d.remaining_storage_gb} / {d.total_storage_gb} GB</strong></div>
-                </>
-              )}
-              {resource.domain_slug === "ev_charging" && (
-                <>
-                  <div><span className="text-slate-500">Station:</span> <strong>{d.station_name}</strong></div>
-                  <div><span className="text-slate-500">Connector:</span> <strong>{d.connector_type}</strong></div>
-                  <div><span className="text-slate-500">Power Rating:</span> <strong>{d.power_capacity_kw} kW</strong></div>
-                  <div><span className="text-slate-500">Ports:</span> <strong>{resource.units?.length || 0}</strong></div>
-                </>
-              )}
-              {resource.domain_slug === "lab_equipment" && (
-                <>
-                  <div><span className="text-slate-500">Laboratory:</span> <strong>{d.laboratory_name}</strong></div>
-                  <div><span className="text-slate-500">Category:</span> <strong>{d.equipment_category}</strong></div>
-                  <div><span className="text-slate-500">Supervisor:</span> <strong>{d.supervisor_name}</strong></div>
-                  <div><span className="text-slate-500">Max Usage:</span> <strong>{d.max_usage_minutes} mins</strong></div>
-                </>
-              )}
-              {resource.domain_slug === "smart_parking" && (
-                <>
-                  <div><span className="text-slate-500">Facility:</span> <strong>{d.facility_name}</strong></div>
-                  <div><span className="text-slate-500">Zone:</span> <strong>{d.parking_zone}</strong></div>
-                  <div><span className="text-slate-500">Vehicle Type:</span> <strong className="capitalize">{d.vehicle_type}</strong></div>
-                  <div><span className="text-slate-500">EV Compatible:</span> <strong>{d.is_ev_compatible ? "Yes" : "Standard"}</strong></div>
-                </>
-              )}
-              {resource.domain_slug === "warehouse_logistics" && (
-                <>
-                  <div><span className="text-slate-500">Warehouse:</span> <strong>{d.warehouse_name}</strong></div>
-                  <div><span className="text-slate-500">Dock Capacity:</span> <strong>{d.dock_capacity} units</strong></div>
-                  <div><span className="text-slate-500">Load / Unload:</span> <strong>{d.default_loading_minutes}m / {d.default_unloading_minutes}m</strong></div>
-                  <div><span className="text-slate-500">Cargo Types:</span> <strong>{(d.supported_cargo_types || []).join(", ")}</strong></div>
-                </>
-              )}
-            </div>
-          </div>
+          {/* Interactive Domain Selection Canvas */}
+          <FadeSlideUp delay={0.05} className="glass-card rounded-2xl p-6 shadow-sm">
+            <h2 className="mb-3 text-base font-bold text-navy-900">
+              Configure {meta.shortLabel} Selection
+            </h2>
 
-          {resource.units && resource.units.length > 0 && (
-            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-              <h2 className="text-base font-bold text-navy-900">Available Units / Slots</h2>
-              <div className="mt-3 grid gap-2.5 sm:grid-cols-3">
-                {resource.units.map((u) => (
-                  <div
-                    key={u.id}
-                    className={`rounded-xl border p-3 text-xs ${
-                      u.status === "available"
-                        ? "border-slate-200 bg-slate-50"
-                        : "border-rose-200 bg-rose-50/50 opacity-75"
-                    }`}
-                  >
-                    <p className="font-mono font-bold text-navy-900">{u.unit_code}</p>
-                    <p className="mt-0.5 text-slate-500 capitalize">{u.status}</p>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
+            {resource.domain_slug === "event_booking" && (
+              <EventSeatMap
+                seatMap={seatMap}
+                selectedSeats={selectedSeats}
+                onChangeSelectedSeats={(next) => {
+                  setSelectedSeats(next);
+                  if (next.length > 0) setQuantity(next.length);
+                }}
+                maxSelectable={Math.min(10, Math.max(1, remainingCap))}
+                disabled={isMaintenance || submitting || remainingCap <= 0}
+              />
+            )}
+
+            {resource.domain_slug === "ai_gpu_compute" && (
+              <ComputeClusterSelector
+                details={d}
+                gpuCount={gpuCount}
+                setGpuCount={setGpuCount}
+                vramGb={vramGb}
+                setVramGb={setVramGb}
+                cpuCores={cpuCores}
+                setCpuCores={setCpuCores}
+                ramGb={ramGb}
+                setRamGb={setRamGb}
+                storageGb={storageGb}
+                setStorageGb={setStorageGb}
+                computeHours={computeHours}
+                setComputeHours={setComputeHours}
+                jobPriority={jobPriority}
+                setJobPriority={setJobPriority}
+                disabled={isMaintenance || submitting}
+              />
+            )}
+
+            {resource.domain_slug === "ev_charging" && (
+              <EvStationSelector
+                details={d}
+                units={resource.units || []}
+                unitId={unitId}
+                setUnitId={setUnitId}
+                slotStart={slotStart}
+                setSlotStart={setSlotStart}
+                durationMins={durationMins}
+                setDurationMins={setDurationMins}
+                disabled={isMaintenance || submitting}
+              />
+            )}
+
+            {resource.domain_slug === "lab_equipment" && (
+              <LabEquipmentSelector
+                resource={resource}
+                details={d}
+                units={resource.units || []}
+                unitId={unitId}
+                setUnitId={setUnitId}
+                slotStart={slotStart}
+                setSlotStart={setSlotStart}
+                durationMins={durationMins}
+                setDurationMins={setDurationMins}
+                disabled={isMaintenance || submitting}
+              />
+            )}
+
+            {resource.domain_slug === "smart_parking" && (
+              <ParkingLayoutSelector
+                details={d}
+                units={resource.units || []}
+                unitId={unitId}
+                setUnitId={setUnitId}
+                slotStart={slotStart}
+                setSlotStart={setSlotStart}
+                slotEnd={slotEnd}
+                setSlotEnd={setSlotEnd}
+                vehicleType={vehicleType}
+                setVehicleType={setVehicleType}
+                requireEv={requireEv}
+                setRequireEv={setRequireEv}
+                disabled={isMaintenance || submitting}
+              />
+            )}
+
+            {resource.domain_slug === "warehouse_logistics" && (
+              <WarehouseDockSelector
+                details={d}
+                units={resource.units || []}
+                unitId={unitId}
+                setUnitId={setUnitId}
+                slotStart={slotStart}
+                setSlotStart={setSlotStart}
+                truckId={truckId}
+                setTruckId={setTruckId}
+                cargoType={cargoType}
+                setCargoType={setCargoType}
+                loadingMins={loadingMins}
+                setLoadingMins={setLoadingMins}
+                unloadingMins={unloadingMins}
+                setUnloadingMins={setUnloadingMins}
+                disabled={isMaintenance || submitting}
+              />
+            )}
+          </FadeSlideUp>
         </div>
 
         {/* Reservation Action Column */}
         <div className="lg:col-span-5">
           <div className="sticky top-24 space-y-5">
             {activeHold && (
-              <div className="rounded-2xl border-2 border-amber-300 bg-amber-50/70 p-6 shadow-sm">
+              <div className="rounded-2xl border-2 border-amber-300 bg-amber-50/85 p-6 shadow-md backdrop-blur">
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="text-base font-bold text-navy-900">Your Active Hold</h2>
                   <HoldCountdownBadge
@@ -378,20 +548,20 @@ export default function ResourceDetailsPage() {
               </div>
             )}
 
-            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-              <h2 className="text-lg font-bold text-navy-900">Reserve {meta.shortLabel}</h2>
+            <div className="glass-card rounded-2xl p-6 shadow-md">
+              <h2 className="text-lg font-bold text-navy-900">Lock {meta.shortLabel}</h2>
               <p className="mt-1 text-xs text-slate-500">
-                Places a {resource.default_hold_ttl_seconds || 120}-second atomic hold before confirmation.
+                Places a {resource.default_hold_ttl_seconds || 120}-second atomic PostgreSQL hold before confirmation.
               </p>
 
               <form onSubmit={handleCreateHold} className="mt-5 space-y-4">
-                {resource.domain_slug === "event_booking" && (
+                {resource.domain_slug === "event_booking" && selectedSeats.length === 0 && (
                   <div>
                     <label className="block text-xs font-semibold text-navy-900">Seat Quantity</label>
                     <input
                       type="number"
                       min={1}
-                      max={Math.max(1, resource.availability?.remaining_capacity || 1)}
+                      max={Math.max(1, remainingCap)}
                       value={quantity}
                       onChange={(e) => setQuantity(e.target.value)}
                       className="mt-1 w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
@@ -399,149 +569,133 @@ export default function ResourceDetailsPage() {
                   </div>
                 )}
 
-                {resource.domain_slug === "ai_gpu_compute" && (
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-semibold text-navy-900">GPUs</label>
-                      <input type="number" min={1} value={gpuCount} onChange={(e) => setGpuCount(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-navy-900">VRAM (GB)</label>
-                      <input type="number" min={1} value={vramGb} onChange={(e) => setVramGb(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-navy-900">CPU Cores</label>
-                      <input type="number" min={1} value={cpuCores} onChange={(e) => setCpuCores(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-navy-900">RAM (GB)</label>
-                      <input type="number" min={1} value={ramGb} onChange={(e) => setRamGb(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-navy-900">Storage (GB)</label>
-                      <input type="number" min={1} value={storageGb} onChange={(e) => setStorageGb(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-navy-900">Duration (hrs)</label>
-                      <input type="number" min={1} value={computeHours} onChange={(e) => setComputeHours(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-                    </div>
-                    <div className="col-span-2">
-                      <label className="block text-xs font-semibold text-navy-900">Job Priority</label>
-                      <select value={jobPriority} onChange={(e) => setJobPriority(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm">
-                        {(d.allowed_priorities || ["low", "normal", "high", "urgent"]).map((p) => (
-                          <option key={p} value={p}>{p}</option>
-                        ))}
-                      </select>
-                    </div>
+                {resource.domain_slug === "event_booking" && selectedSeats.length > 0 && (
+                  <div className="rounded-xl border border-indigo-200 bg-indigo-50 p-3 text-xs">
+                    <span className="font-semibold text-indigo-800">Selected Seats:</span>{" "}
+                    <span className="font-mono font-bold text-navy-900">
+                      {selectedSeats.join(", ")}
+                    </span>
                   </div>
-                )}
-
-                {resource.units && resource.units.length > 0 && (
-                  <div>
-                    <label className="block text-xs font-semibold text-navy-900">Select Unit / Port / Slot / Dock</label>
-                    <select
-                      value={unitId}
-                      onChange={(e) => setUnitId(e.target.value)}
-                      className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm"
-                    >
-                      <option value="">Auto-assign available unit</option>
-                      {resource.units.map((u) => (
-                        <option key={u.id} value={u.id} disabled={u.status !== "available"}>
-                          {u.unit_code} ({u.status})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-
-                {(resource.domain_slug === "ev_charging" || resource.domain_slug === "lab_equipment") && (
-                  <>
-                    <div>
-                      <label className="block text-xs font-semibold text-navy-900">Start Time</label>
-                      <input type="datetime-local" required value={slotStart} onChange={(e) => setSlotStart(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-navy-900">Duration (minutes)</label>
-                      <input type="number" min={15} step={15} required value={durationMins} onChange={(e) => setDurationMins(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm" />
-                    </div>
-                  </>
-                )}
-
-                {resource.domain_slug === "smart_parking" && (
-                  <>
-                    <div>
-                      <label className="block text-xs font-semibold text-navy-900">Entry Time</label>
-                      <input type="datetime-local" required value={slotStart} onChange={(e) => setSlotStart(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-navy-900">Exit Time</label>
-                      <input type="datetime-local" required value={slotEnd} onChange={(e) => setSlotEnd(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-navy-900">Vehicle Type</label>
-                      <select value={vehicleType} onChange={(e) => setVehicleType(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm">
-                        <option value="car">Car / Sedan</option>
-                        <option value="suv">SUV</option>
-                        <option value="two_wheeler">Two-Wheeler</option>
-                        <option value="ev">Electric Vehicle</option>
-                      </select>
-                    </div>
-                    <label className="flex items-center gap-2 text-xs font-medium text-navy-900">
-                      <input type="checkbox" checked={requireEv} onChange={(e) => setRequireEv(e.target.checked)} className="h-4 w-4 rounded border-slate-300" />
-                      Require EV-compatible parking slot
-                    </label>
-                  </>
                 )}
 
                 {resource.domain_slug === "warehouse_logistics" && (
-                  <>
-                    <div>
-                      <label className="block text-xs font-semibold text-navy-900">Arrival Time</label>
-                      <input type="datetime-local" required value={slotStart} onChange={(e) => setSlotStart(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm" />
-                    </div>
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-xs font-semibold text-navy-900">Loading (mins)</label>
-                        <input type="number" min={5} required value={loadingMins} onChange={(e) => setLoadingMins(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-semibold text-navy-900">Unloading (mins)</label>
-                        <input type="number" min={5} required value={unloadingMins} onChange={(e) => setUnloadingMins(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-                      </div>
-                    </div>
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-xs font-semibold text-navy-900">Truck ID</label>
-                        <input type="text" required placeholder="TRK-402" value={truckId} onChange={(e) => setTruckId(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-semibold text-navy-900">Cargo Type</label>
-                        <input type="text" required value={cargoType} onChange={(e) => setCargoType(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-                      </div>
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-navy-900">Dock Load Quantity</label>
-                      <input type="number" min={1} max={d.dock_capacity || 100} value={quantity} onChange={(e) => setQuantity(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm" />
-                    </div>
-                  </>
+                  <div>
+                    <label className="block text-xs font-semibold text-navy-900">Dock Load Quantity</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={d.dock_capacity || 100}
+                      value={quantity}
+                      onChange={(e) => setQuantity(e.target.value)}
+                      className="mt-1 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm"
+                    />
+                  </div>
                 )}
 
                 <button
                   type="submit"
-                  disabled={submitting || resource.status !== "active"}
-                  className="w-full rounded-xl bg-brand-600 py-3 text-sm font-semibold text-white shadow-sm hover:bg-brand-700 disabled:opacity-60 transition"
+                  disabled={submitting || isMaintenance}
+                  className="w-full rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 py-3 text-sm font-semibold text-white shadow-md hover:from-indigo-700 hover:to-violet-700 disabled:opacity-60 transition"
                 >
-                  {submitting
+                  {isMaintenance
+                    ? "Under Maintenance"
+                    : submitting
                     ? "Locking Resource..."
                     : isAuthenticated
                     ? "Place Temporary Hold"
                     : "Sign In to Reserve"}
                 </button>
               </form>
+
+              {/* Smart Waitlist Fallback */}
+              <div className="mt-5 border-t border-slate-100 pt-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-semibold text-navy-900">Need backup availability?</p>
+                    <p className="text-[11px] text-slate-500">
+                      Join the priority waitlist to get notified automatically on release.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={joiningWaitlist}
+                    onClick={handleJoinWaitlist}
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
+                  >
+                    <BellPlus className="h-3.5 w-3.5" />
+                    {joiningWaitlist ? "Joining..." : "Join Waitlist"}
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         </div>
       </div>
-    </div>
+
+      {/* Group Reservation Modal */}
+      {showGroupModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-navy-950/60 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-bold text-navy-900">Create Group Reservation</h3>
+              <button
+                type="button"
+                onClick={() => setShowGroupModal(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <p className="mt-1 text-xs text-slate-500">
+              Lock capacity atomically for your entire group and track participant confirmations.
+            </p>
+            <form onSubmit={handleCreateGroup} className="mt-4 space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-navy-900">Group Name</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="AI Research Cohort"
+                  value={groupName}
+                  onChange={(e) => setGroupName(e.target.value)}
+                  className="mt-1 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-navy-900">Total Seats / Units</label>
+                <input
+                  type="number"
+                  min={2}
+                  max={25}
+                  required
+                  value={groupSeats}
+                  onChange={(e) => setGroupSeats(e.target.value)}
+                  className="mt-1 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-navy-900">
+                  Participant Emails (comma or newline separated)
+                </label>
+                <textarea
+                  rows={3}
+                  placeholder="teammate1@domain.com, teammate2@domain.com"
+                  value={groupEmails}
+                  onChange={(e) => setGroupEmails(e.target.value)}
+                  className="mt-1 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={creatingGroup}
+                className="w-full rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 py-2.5 text-sm font-semibold text-white hover:from-indigo-700 hover:to-violet-700 disabled:opacity-60"
+              >
+                {creatingGroup ? "Creating Group Hold..." : "Lock Group & Send Invites"}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+    </PageTransition>
   );
 }

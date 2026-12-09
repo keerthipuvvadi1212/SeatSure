@@ -1,3 +1,4 @@
+from app.models.auth_security import EmailOTP, PasswordResetToken
 from app.models.booking import Booking
 from app.models.domain import (
     DomainCategory,
@@ -16,6 +17,13 @@ from app.models.domain_details import (
 )
 from app.models.event import Event
 from app.models.hold import Hold
+from app.models.innovations import (
+    GroupParticipant,
+    GroupReservation,
+    MaintenanceWindow,
+    Notification,
+    WaitlistEntry,
+)
 from app.models.reservation import (
     AuditLog,
     IdempotencyRecord,
@@ -31,6 +39,8 @@ __all__ = [
     "UserRole",
     "Provider",
     "canonicalize_role",
+    "EmailOTP",
+    "PasswordResetToken",
     "Event",
     "Hold",
     "Booking",
@@ -50,4 +60,9 @@ __all__ = [
     "IdempotencyRecord",
     "ResourceAllocation",
     "AuditLog",
+    "WaitlistEntry",
+    "GroupReservation",
+    "GroupParticipant",
+    "Notification",
+    "MaintenanceWindow",
 ]

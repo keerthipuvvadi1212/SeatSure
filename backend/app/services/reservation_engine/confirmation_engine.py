@@ -1,3 +1,4 @@
+import secrets
 import uuid
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -11,6 +12,7 @@ from app.models.reservation import (
 )
 from app.models.user import User
 from app.services.audit_service import record_audit_log
+from app.services.notification_service import create_notification
 from app.services.reservation_engine.expiration_engine import release_allocation_inventory_in_tx
 from app.utils.errors import AppError
 from app.utils.time import utcnow
@@ -145,6 +147,10 @@ def confirm_resource_hold(user: User, hold_id: uuid.UUID, idempotency_key: str) 
 
         # 3. Convert hold -> reservation atomically without re-consuming inventory
         hold.status = "confirmed"
+        needs_approval = bool(resource.requires_approval)
+        approval_state = "pending_approval" if needs_approval else "approved"
+        checkin_token = None if needs_approval else secrets.token_urlsafe(24)
+
         reservation = Reservation(
             user_id=user.id,
             resource_id=resource.id,
@@ -156,6 +162,8 @@ def confirm_resource_hold(user: User, hold_id: uuid.UUID, idempotency_key: str) 
             metadata_json=hold.metadata_json or {},
             idempotency_key=cleaned_key,
             status="confirmed",
+            approval_status=approval_state,
+            checkin_token=checkin_token,
         )
         db.session.add(reservation)
         db.session.flush()
@@ -175,12 +183,33 @@ def confirm_resource_hold(user: User, hold_id: uuid.UUID, idempotency_key: str) 
                 response_payload=res_dict,
             )
         )
+        create_notification(
+            user.id,
+            "reservation_confirmed",
+            f"Reservation confirmed: {reservation.reference_code}",
+            (
+                f"Your reservation for {resource.title} is awaiting provider approval."
+                if needs_approval
+                else f"Your reservation for {resource.title} is confirmed (Ref: {reservation.reference_code})."
+            ),
+            entity_type="reservation",
+            entity_id=str(reservation.id),
+        )
+        if needs_approval and resource.provider and resource.provider.user_id:
+            create_notification(
+                resource.provider.user_id,
+                "approval_requested",
+                f"Approval requested: {reservation.reference_code}",
+                f"{user.full_name} requested approval for {resource.title}.",
+                entity_type="reservation",
+                entity_id=str(reservation.id),
+            )
         record_audit_log(
             user.id,
             "reservation.confirmed",
             "reservation",
             reservation.id,
-            {"resource_id": str(resource.id), "reference_code": reservation.reference_code},
+            {"resource_id": str(resource.id), "reference_code": reservation.reference_code, "approval_status": approval_state},
         )
         db.session.commit()
         return res_dict, False

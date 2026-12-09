@@ -1,8 +1,12 @@
 import api from "./api";
 
 export const holdService = {
-  async create(eventId, quantity) {
-    const res = await api.post(`/events/${eventId}/holds`, { quantity });
+  async create(eventId, quantity, seatLabels = null) {
+    const payload = { quantity };
+    if (Array.isArray(seatLabels) && seatLabels.length > 0) {
+      payload.seat_labels = seatLabels;
+    }
+    const res = await api.post(`/events/${eventId}/holds`, payload);
     return res.data.data.hold;
   },
   async list(status) {

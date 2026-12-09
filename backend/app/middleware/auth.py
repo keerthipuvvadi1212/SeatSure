@@ -1,4 +1,5 @@
 from functools import wraps
+from flask import current_app
 from flask_jwt_extended import get_jwt_identity, verify_jwt_in_request
 from app.extensions import db, jwt
 from app.models.user import Provider, User, canonicalize_role
@@ -35,6 +36,12 @@ def get_current_user() -> User:
         raise AppError("Authenticated user not found", status_code=401, code="UNAUTHORIZED")
     if not user.is_active:
         raise AppError("Your account has been suspended", status_code=403, code="ACCOUNT_SUSPENDED")
+    if current_app.config.get("REQUIRE_EMAIL_VERIFICATION", True) and not user.email_verified:
+        raise AppError(
+            "Please verify your email address before accessing protected features",
+            status_code=403,
+            code="EMAIL_NOT_VERIFIED",
+        )
     return user
 
 
