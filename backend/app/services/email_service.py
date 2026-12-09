@@ -23,7 +23,10 @@ def _send_email_message(to_email: str, subject: str, plain_body: str, html_body:
             to_email,
             subject,
         )
-        return EmailDeliveryResult(delivered=False, error="SMTP server is not configured")
+        return EmailDeliveryResult(
+            delivered=False,
+            error="Email delivery is not configured yet. Add SMTP credentials in backend/.env (or start local_smtp_sink.py on 127.0.0.1:1025), restart the backend, and click Resend OTP.",
+        )
 
     port = int(current_app.config.get("SMTP_PORT", 587))
     username = current_app.config.get("SMTP_USER", "").strip()

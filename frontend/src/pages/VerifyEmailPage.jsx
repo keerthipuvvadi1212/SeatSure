@@ -19,7 +19,7 @@ export default function VerifyEmailPage() {
   const [smtpNotice, setSmtpNotice] = useState(
     location.state?.emailSent === false
       ? location.state?.deliveryError ||
-          "Verification email could not be delivered via SMTP. Configure SMTP settings and click Resend."
+          "Verification email could not be sent yet. Configure SMTP settings in backend/.env (or run local_smtp_sink.py), restart the backend, and click Resend OTP."
       : ""
   );
   const [error, setError] = useState("");
@@ -141,8 +141,9 @@ export default function VerifyEmailPage() {
         </div>
 
         {smtpNotice && (
-          <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900">
-            <strong>Email delivery notice:</strong> {smtpNotice}
+          <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50/90 p-3.5 text-xs leading-relaxed text-amber-900">
+            <p className="font-bold text-amber-950">Email setup required to receive OTP codes</p>
+            <p className="mt-1">{smtpNotice}</p>
           </div>
         )}
 

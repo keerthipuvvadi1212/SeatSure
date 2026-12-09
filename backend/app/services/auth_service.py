@@ -271,7 +271,7 @@ def resend_verification_otp(data: dict) -> dict:
     delivery = send_verification_otp_email(user.email, user.full_name, otp_code, expires_minutes=expires_minutes)
     if not delivery.delivered:
         raise AppError(
-            "Unable to deliver verification email via SMTP. Check SMTP settings and try again.",
+            delivery.error or "Unable to deliver verification email. Check SMTP settings in backend/.env and try again.",
             status_code=502,
             code="SMTP_DELIVERY_FAILED",
             details={"email_sent": False, "delivery_error": delivery.error},
