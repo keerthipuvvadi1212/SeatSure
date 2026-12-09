@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import {
+  ArrowLeftRight,
   ArrowRight,
   Bell,
+  Briefcase,
   CheckCircle2,
   Clock,
   Compass,
@@ -11,6 +13,7 @@ import {
   Users,
   XCircle,
 } from "lucide-react";
+import RoleSettingsModal from "../components/RoleSettingsModal";
 import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
 import { bookingService } from "../services/bookingService";
@@ -32,9 +35,11 @@ import {
 } from "../components/MotionPrimitives";
 
 export default function UserDashboardPage() {
-  const { user } = useAuth();
+  const { user, isDualRole, hasProviderRole, isAdmin, switchActiveMode } = useAuth();
+  const navigate = useNavigate();
   const toast = useToast();
 
+  const [roleModalOpen, setRoleModalOpen] = useState(false);
   const [resHolds, setResHolds] = useState([]);
   const [reservations, setReservations] = useState([]);
   const [eventHolds, setEventHolds] = useState([]);
@@ -152,7 +157,34 @@ export default function UserDashboardPage() {
             Manage active holds, confirmed QR passes, waitlist offers, and personalized recommendations.
           </p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          {isDualRole && (
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await switchActiveMode("PROVIDER");
+                  navigate("/provider");
+                } catch (err) {
+                  toast.error(extractErrorMessage(err, "Unable to switch to Provider mode."));
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50/70 px-3.5 py-2 text-sm font-semibold text-indigo-800 hover:bg-indigo-100"
+            >
+              <ArrowLeftRight className="h-4 w-4" />
+              Provider Mode
+            </button>
+          )}
+          {user && hasProviderRole === false && !isAdmin && (
+            <button
+              type="button"
+              onClick={() => setRoleModalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-white px-3.5 py-2 text-sm font-semibold text-indigo-700 shadow-sm hover:bg-indigo-50"
+            >
+              <Briefcase className="h-4 w-4" />
+              Enable Provider Role
+            </button>
+          )}
           <Link
             to="/bookings"
             className="rounded-xl border border-indigo-200 bg-white px-4 py-2 text-sm font-semibold text-navy-900 shadow-sm hover:bg-indigo-50"
@@ -480,6 +512,7 @@ export default function UserDashboardPage() {
           })}
         </div>
       </section>
+      <RoleSettingsModal isOpen={roleModalOpen} onClose={() => setRoleModalOpen(false)} />
     </PageTransition>
   );
 }

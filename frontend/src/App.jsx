@@ -45,7 +45,7 @@ export default function App() {
               <Route
                 path="/dashboard"
                 element={
-                  <ProtectedRoute>
+                  <ProtectedRoute requiredRole={["consumer", "user", "admin"]} requiredMode="CONSUMER">
                     <UserDashboardPage />
                   </ProtectedRoute>
                 }
@@ -53,7 +53,7 @@ export default function App() {
               <Route
                 path="/bookings"
                 element={
-                  <ProtectedRoute>
+                  <ProtectedRoute requiredRole={["consumer", "user", "admin"]} requiredMode="CONSUMER">
                     <MyBookingsPage />
                   </ProtectedRoute>
                 }
@@ -61,7 +61,7 @@ export default function App() {
               <Route
                 path="/reservations"
                 element={
-                  <ProtectedRoute>
+                  <ProtectedRoute requiredRole={["consumer", "user", "admin"]} requiredMode="CONSUMER">
                     <MyBookingsPage />
                   </ProtectedRoute>
                 }
@@ -69,7 +69,7 @@ export default function App() {
               <Route
                 path="/provider"
                 element={
-                  <ProtectedRoute requiredRole={["provider", "organizer"]}>
+                  <ProtectedRoute requiredRole={["provider", "organizer"]} requiredMode="PROVIDER">
                     <ProviderDashboardPage />
                   </ProtectedRoute>
                 }
@@ -77,7 +77,7 @@ export default function App() {
               <Route
                 path="/provider/resources/new"
                 element={
-                  <ProtectedRoute requiredRole={["provider", "organizer"]}>
+                  <ProtectedRoute requiredRole={["provider", "organizer"]} requiredMode="PROVIDER">
                     <AddResourcePage />
                   </ProtectedRoute>
                 }
@@ -85,7 +85,7 @@ export default function App() {
               <Route
                 path="/organizer"
                 element={
-                  <ProtectedRoute requiredRole={["provider", "organizer"]}>
+                  <ProtectedRoute requiredRole={["provider", "organizer"]} requiredMode="PROVIDER">
                     <OrganizerDashboardPage />
                   </ProtectedRoute>
                 }
@@ -93,7 +93,7 @@ export default function App() {
               <Route
                 path="/organizer/events/new"
                 element={
-                  <ProtectedRoute requiredRole={["provider", "organizer"]}>
+                  <ProtectedRoute requiredRole={["provider", "organizer"]} requiredMode="PROVIDER">
                     <CreateEventPage />
                   </ProtectedRoute>
                 }

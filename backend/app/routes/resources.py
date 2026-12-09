@@ -68,7 +68,7 @@ def get_resource_availability_route(resource_id: str):
 
 
 @resources_bp.post("/<string:resource_id>/holds")
-@require_auth
+@require_role("consumer", "user", "admin")
 def create_resource_hold_route(resource_id: str, current_user: User):
     parsed_id = parse_uuid(resource_id, "resource ID")
     payload = request.get_json(silent=True)

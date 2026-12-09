@@ -9,10 +9,12 @@ import ComputeClusterSelector from "../components/selectors/ComputeClusterSelect
 import EvStationSelector from "../components/selectors/EvStationSelector";
 import MainLayout from "../layouts/MainLayout";
 import UserDashboardPage from "../pages/UserDashboardPage";
+import ProviderDashboardPage from "../pages/ProviderDashboardPage";
 import { AuthContext } from "../context/AuthContext";
 import { ToastProvider } from "../context/ToastContext";
 import { bookingService } from "../services/bookingService";
 import { holdService } from "../services/holdService";
+import { providerService } from "../services/providerService";
 import { reservationService } from "../services/reservationService";
 import { domainService } from "../services/domainService";
 import { innovationService } from "../services/innovationService";
@@ -380,5 +382,142 @@ describe("Navigation and Dashboard Recommendation UI", () => {
       </MemoryRouter>
     );
     expect(screen.getByText(/Total 4 ports • 3 available, 1 reserved/i)).toBeInTheDocument();
+  });
+
+  it("hides switcher for single-role accounts and enables Provider <-> Consumer switching for dual-role accounts", async () => {
+    const switchActiveMode = vi.fn().mockResolvedValue({});
+
+    // Single-role Consumer: sees Dashboard + Reservations, NO mode switcher
+    const { rerender } = render(
+      <ToastProvider>
+        <AuthContext.Provider
+          value={{
+            user: { full_name: "Consumer User", email: "c@example.com" },
+            canonicalRole: "consumer",
+            assignedRoles: ["CONSUMER"],
+            activeMode: "CONSUMER",
+            isDualRole: false,
+            hasConsumerRole: true,
+            hasProviderRole: false,
+            isAuthenticated: true,
+            isProvider: false,
+            isAdmin: false,
+            switchActiveMode,
+            logout: vi.fn(),
+          }}
+        >
+          <MemoryRouter>
+            <MainLayout />
+          </MemoryRouter>
+        </AuthContext.Provider>
+      </ToastProvider>
+    );
+    expect(screen.getByRole("link", { name: /^Dashboard$/i })).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: /Switch dashboard mode/i })).not.toBeInTheDocument();
+
+    // Dual-role account in PROVIDER mode: shows switcher & Provider links only
+    rerender(
+      <ToastProvider>
+        <AuthContext.Provider
+          value={{
+            user: { full_name: "Dual User", email: "d@example.com" },
+            canonicalRole: "consumer",
+            assignedRoles: ["CONSUMER", "PROVIDER"],
+            activeMode: "PROVIDER",
+            isDualRole: true,
+            hasConsumerRole: true,
+            hasProviderRole: true,
+            isAuthenticated: true,
+            isProvider: true,
+            isAdmin: false,
+            switchActiveMode,
+            logout: vi.fn(),
+          }}
+        >
+          <MemoryRouter>
+            <MainLayout />
+          </MemoryRouter>
+        </AuthContext.Provider>
+      </ToastProvider>
+    );
+
+    const switcher = screen.getByRole("group", { name: /Switch dashboard mode/i });
+    expect(switcher).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /^Provider$/i })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /^Dashboard$/i })).not.toBeInTheDocument();
+
+    screen.getByRole("button", { name: /^Consumer$/i }).click();
+    expect(switchActiveMode).toHaveBeenCalledWith("CONSUMER");
+  });
+
+  it("renders Provider Console summary cards, tabs, and resource edit action", async () => {
+    vi.spyOn(providerService, "getDashboard").mockResolvedValue({
+      provider: { id: "prov-1", organization_name: "GridVolt Hub", status: "approved" },
+      summary: { total_resources: 1, active_resources: 1, active_holds: 1, confirmed_reservations: 2 },
+      resources: [
+        {
+          id: "res-ev-1",
+          title: "Smart EV Fast Charging Station",
+          location: "Hitech City, Hyderabad",
+          domain_slug: "ev_charging",
+          status: "active",
+          unit_count: 4,
+          price_per_unit: 20,
+          reconciliation: { reconciled: true },
+          units: [{ id: "u1", unit_code: "PORT-01", status: "available" }],
+        },
+      ],
+    });
+    vi.spyOn(providerService, "getReservations").mockResolvedValue([
+      {
+        id: "rsv-1",
+        reference_code: "SS-1001",
+        resource_title: "Smart EV Fast Charging Station",
+        user_name: "Asha Rao",
+        user_email: "asha@example.com",
+        quantity: 1,
+        unit_code: "PORT-01",
+        total_price: 20,
+        slot_start: "2027-01-01T10:00:00Z",
+        slot_end: "2027-01-01T11:00:00Z",
+        status: "confirmed",
+        approval_status: "not_required",
+      },
+    ]);
+    vi.spyOn(innovationService, "getDemandAnalytics").mockResolvedValue(null);
+    vi.spyOn(innovationService, "getGreenAnalytics").mockResolvedValue(null);
+
+    render(
+      <ToastProvider>
+        <AuthContext.Provider
+          value={{
+            user: { full_name: "GridVolt Admin", email: "g@example.com" },
+            canonicalRole: "provider",
+            assignedRoles: ["PROVIDER"],
+            activeMode: "PROVIDER",
+            isDualRole: false,
+            hasConsumerRole: false,
+            hasProviderRole: true,
+            isAuthenticated: true,
+            isProvider: true,
+            isAdmin: false,
+            switchActiveMode: vi.fn(),
+            logout: vi.fn(),
+          }}
+        >
+          <MemoryRouter>
+            <ProviderDashboardPage />
+          </MemoryRouter>
+        </AuthContext.Provider>
+      </ToastProvider>
+    );
+
+    expect(await screen.findByText("Provider Console")).toBeInTheDocument();
+    expect(screen.getByText("My Resources")).toBeInTheDocument();
+    expect(screen.getByText("Active Holds")).toBeInTheDocument();
+    expect(screen.getByText("Confirmed")).toBeInTheDocument();
+    expect(screen.getByText("Pending Approvals")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Enable Consumer Role/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Edit Smart EV Fast Charging Station/i })).toBeInTheDocument();
   });
 });

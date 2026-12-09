@@ -1,5 +1,5 @@
 from flask import Blueprint, request
-from app.middleware.auth import require_auth
+from app.middleware.auth import require_role
 from app.models.user import User
 from app.services.hold_service import cancel_hold, confirm_hold, get_user_hold, list_user_holds
 from app.utils.errors import AppError
@@ -10,7 +10,7 @@ holds_bp = Blueprint("holds", __name__, url_prefix="/api/holds")
 
 
 @holds_bp.get("")
-@require_auth
+@require_role("consumer", "user", "admin")
 def list_holds_route(current_user: User):
     status_filter = request.args.get("status")
     holds = list_user_holds(current_user, status_filter=status_filter)
@@ -18,7 +18,7 @@ def list_holds_route(current_user: User):
 
 
 @holds_bp.get("/<string:hold_id>")
-@require_auth
+@require_role("consumer", "user", "admin")
 def get_hold_route(hold_id: str, current_user: User):
     parsed_id = parse_uuid(hold_id, "hold ID")
     hold = get_user_hold(current_user, parsed_id)
@@ -26,7 +26,7 @@ def get_hold_route(hold_id: str, current_user: User):
 
 
 @holds_bp.post("/<string:hold_id>/confirm")
-@require_auth
+@require_role("consumer", "user", "admin")
 def confirm_hold_route(hold_id: str, current_user: User):
     parsed_id = parse_uuid(hold_id, "hold ID")
     header_key = request.headers.get("Idempotency-Key")
@@ -51,7 +51,7 @@ def confirm_hold_route(hold_id: str, current_user: User):
 
 
 @holds_bp.post("/<string:hold_id>/cancel")
-@require_auth
+@require_role("consumer", "user", "admin")
 def cancel_hold_route(hold_id: str, current_user: User):
     parsed_id = parse_uuid(hold_id, "hold ID")
     hold = cancel_hold(current_user, parsed_id)

@@ -65,7 +65,7 @@ def recommendations_route():
 
 # --- B. Smart Waitlist ---
 @innovations_bp.post("/resources/<string:resource_id>/waitlist")
-@require_auth
+@require_role("consumer", "user", "admin")
 def join_waitlist_route(resource_id: str, current_user: User):
     parsed_id = parse_uuid(resource_id, "resource ID")
     payload = request.get_json(silent=True) or {}
@@ -74,14 +74,14 @@ def join_waitlist_route(resource_id: str, current_user: User):
 
 
 @innovations_bp.get("/waitlist/my")
-@require_auth
+@require_role("consumer", "user", "admin")
 def my_waitlist_route(current_user: User):
     entries = list_user_waitlist(current_user)
     return success_response({"waitlist": entries}, message="Waitlist entries fetched")
 
 
 @innovations_bp.post("/waitlist/<string:entry_id>/claim")
-@require_auth
+@require_role("consumer", "user", "admin")
 def claim_waitlist_route(entry_id: str, current_user: User):
     parsed_id = parse_uuid(entry_id, "waitlist ID")
     payload = request.get_json(silent=True) or {}
@@ -90,7 +90,7 @@ def claim_waitlist_route(entry_id: str, current_user: User):
 
 
 @innovations_bp.post("/waitlist/<string:entry_id>/cancel")
-@require_auth
+@require_role("consumer", "user", "admin")
 def cancel_waitlist_route(entry_id: str, current_user: User):
     parsed_id = parse_uuid(entry_id, "waitlist ID")
     entry = cancel_waitlist_entry(current_user, parsed_id)
@@ -99,7 +99,7 @@ def cancel_waitlist_route(entry_id: str, current_user: User):
 
 # --- C. Group Reservations ---
 @innovations_bp.post("/groups")
-@require_auth
+@require_role("consumer", "user", "admin")
 def create_group_route(current_user: User):
     payload = request.get_json(silent=True)
     res = create_group_reservation(current_user, payload)
@@ -107,14 +107,14 @@ def create_group_route(current_user: User):
 
 
 @innovations_bp.get("/groups/my")
-@require_auth
+@require_role("consumer", "user", "admin")
 def my_groups_route(current_user: User):
     groups = list_user_groups(current_user)
     return success_response({"groups": groups}, message="Group reservations fetched")
 
 
 @innovations_bp.post("/groups/<string:group_id>/respond")
-@require_auth
+@require_role("consumer", "user", "admin")
 def respond_group_route(group_id: str, current_user: User):
     parsed_id = parse_uuid(group_id, "group ID")
     payload = request.get_json(silent=True) or {}
@@ -123,7 +123,7 @@ def respond_group_route(group_id: str, current_user: User):
 
 
 @innovations_bp.post("/groups/<string:group_id>/confirm")
-@require_auth
+@require_role("consumer", "user", "admin")
 def confirm_group_route(group_id: str, current_user: User):
     parsed_id = parse_uuid(group_id, "group ID")
     header_key = request.headers.get("Idempotency-Key")
@@ -136,7 +136,7 @@ def confirm_group_route(group_id: str, current_user: User):
 
 
 @innovations_bp.post("/groups/<string:group_id>/cancel")
-@require_auth
+@require_role("consumer", "user", "admin")
 def cancel_group_route(group_id: str, current_user: User):
     parsed_id = parse_uuid(group_id, "group ID")
     group = cancel_group_reservation(current_user, parsed_id)
@@ -145,7 +145,7 @@ def cancel_group_route(group_id: str, current_user: User):
 
 # --- D. Flexible Rescheduling ---
 @innovations_bp.post("/reservations/<string:reservation_id>/reschedule")
-@require_auth
+@require_role("consumer", "user", "admin")
 def reschedule_reservation_route(reservation_id: str, current_user: User):
     parsed_id = parse_uuid(reservation_id, "reservation ID")
     payload = request.get_json(silent=True)

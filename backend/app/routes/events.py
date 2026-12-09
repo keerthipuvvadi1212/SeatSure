@@ -76,7 +76,7 @@ def get_event_seat_map_route(event_id: str):
 
 
 @events_bp.post("/<string:event_id>/holds")
-@require_auth
+@require_role("consumer", "user", "admin")
 def create_hold_route(event_id: str, current_user: User):
     parsed_id = parse_uuid(event_id, "event ID")
     payload = request.get_json(silent=True)

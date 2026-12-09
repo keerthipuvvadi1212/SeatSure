@@ -12,19 +12,55 @@ import {
   Compass,
   Layers,
   ShieldAlert,
+  ArrowLeftRight,
+  SlidersHorizontal,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
+import { useToast } from "../context/ToastContext";
+import { extractErrorMessage } from "../utils/formatters";
 import NotificationBell from "../components/NotificationBell";
+import RoleSettingsModal from "../components/RoleSettingsModal";
 
 export default function MainLayout() {
-  const { user, canonicalRole, isAuthenticated, isProvider, isAdmin, logout } = useAuth();
+  const {
+    user,
+    canonicalRole,
+    activeMode,
+    isDualRole,
+    isAuthenticated,
+    isAdmin,
+    switchActiveMode,
+    logout,
+  } = useAuth();
+  const toast = useToast();
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [roleModalOpen, setRoleModalOpen] = useState(false);
+  const [switchingMode, setSwitchingMode] = useState(false);
+
+  const effectiveMode = (activeMode || canonicalRole || "CONSUMER").toUpperCase();
+  const inProviderMode = isAuthenticated && effectiveMode === "PROVIDER";
+  const inConsumerMode = isAuthenticated && (effectiveMode === "CONSUMER" || isAdmin);
 
   const handleLogout = () => {
     logout();
     setMobileOpen(false);
     navigate("/");
+  };
+
+  const handleQuickSwitch = async (targetMode) => {
+    if (switchingMode || effectiveMode === targetMode) return;
+    setSwitchingMode(true);
+    try {
+      await switchActiveMode(targetMode);
+      toast.success(`Switched to ${targetMode === "PROVIDER" ? "Provider Console" : "Consumer Dashboard"} mode.`);
+      setMobileOpen(false);
+      navigate(targetMode === "PROVIDER" ? "/provider" : "/dashboard");
+    } catch (err) {
+      toast.error(extractErrorMessage(err, "Unable to switch account mode."));
+    } finally {
+      setSwitchingMode(false);
+    }
   };
 
   const navLinkClass = ({ isActive }) =>
@@ -59,7 +95,7 @@ export default function MainLayout() {
               <Layers className="h-4 w-4" />
               Resources
             </NavLink>
-            {isAuthenticated && (
+            {inConsumerMode && (
               <>
                 <NavLink to="/dashboard" className={navLinkClass}>
                   <LayoutDashboard className="h-4 w-4" />
@@ -71,7 +107,7 @@ export default function MainLayout() {
                 </NavLink>
               </>
             )}
-            {isProvider && (
+            {inProviderMode && (
               <>
                 <NavLink to="/provider" className={navLinkClass}>
                   <Briefcase className="h-4 w-4" />
@@ -94,18 +130,56 @@ export default function MainLayout() {
           <div className="hidden items-center gap-2.5 md:flex">
             {isAuthenticated ? (
               <>
+                {isDualRole && (
+                  <div
+                    className="inline-flex items-center rounded-xl border border-indigo-200 bg-indigo-50/70 p-0.5 text-xs font-semibold"
+                    role="group"
+                    aria-label="Switch dashboard mode"
+                  >
+                    <button
+                      type="button"
+                      disabled={switchingMode}
+                      onClick={() => handleQuickSwitch("CONSUMER")}
+                      className={`rounded-lg px-2.5 py-1 transition ${
+                        effectiveMode === "CONSUMER"
+                          ? "bg-white text-brand-700 shadow-sm"
+                          : "text-slate-600 hover:text-navy-900"
+                      }`}
+                    >
+                      Consumer
+                    </button>
+                    <button
+                      type="button"
+                      disabled={switchingMode}
+                      onClick={() => handleQuickSwitch("PROVIDER")}
+                      className={`rounded-lg px-2.5 py-1 transition ${
+                        effectiveMode === "PROVIDER"
+                          ? "bg-white text-brand-700 shadow-sm"
+                          : "text-slate-600 hover:text-navy-900"
+                      }`}
+                    >
+                      Provider
+                    </button>
+                  </div>
+                )}
                 <NotificationBell />
-                <div className="flex items-center gap-2 rounded-full border border-indigo-100 bg-indigo-50/60 px-3 py-1.5">
+                <button
+                  type="button"
+                  onClick={() => setRoleModalOpen(true)}
+                  className="flex items-center gap-2 rounded-full border border-indigo-100 bg-indigo-50/60 px-3 py-1.5 hover:border-indigo-300 transition"
+                  title="Account roles and active mode"
+                >
                   <div className="flex h-6 w-6 items-center justify-center rounded-full bg-gradient-to-br from-brand-600 to-violet-600 text-xs font-bold text-white">
                     {user?.full_name?.charAt(0)?.toUpperCase() || "U"}
                   </div>
                   <div className="text-left leading-tight">
                     <p className="text-xs font-semibold text-navy-900">{user?.full_name}</p>
                     <p className="text-[10px] font-medium uppercase tracking-wide text-brand-700">
-                      {canonicalRole}
+                      {effectiveMode}
                     </p>
                   </div>
-                </div>
+                  <SlidersHorizontal className="h-3.5 w-3.5 text-indigo-500" />
+                </button>
                 <button
                   type="button"
                   onClick={handleLogout}
@@ -157,7 +231,7 @@ export default function MainLayout() {
                 <Layers className="h-4 w-4" />
                 Resources
               </NavLink>
-              {isAuthenticated && (
+              {inConsumerMode && (
                 <>
                   <NavLink to="/dashboard" className={navLinkClass} onClick={() => setMobileOpen(false)}>
                     <LayoutDashboard className="h-4 w-4" />
@@ -169,7 +243,7 @@ export default function MainLayout() {
                   </NavLink>
                 </>
               )}
-              {isProvider && (
+              {inProviderMode && (
                 <>
                   <NavLink to="/provider" className={navLinkClass} onClick={() => setMobileOpen(false)}>
                     <Briefcase className="h-4 w-4" />
@@ -190,6 +264,32 @@ export default function MainLayout() {
                   <ShieldAlert className="h-4 w-4" />
                   Admin Console
                 </NavLink>
+              )}
+              {isAuthenticated && isDualRole && (
+                <button
+                  type="button"
+                  disabled={switchingMode}
+                  onClick={() => handleQuickSwitch(effectiveMode === "PROVIDER" ? "CONSUMER" : "PROVIDER")}
+                  className="mt-1 flex items-center justify-between rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-800"
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <ArrowLeftRight className="h-3.5 w-3.5" />
+                    Switch to {effectiveMode === "PROVIDER" ? "Consumer Dashboard" : "Provider Console"}
+                  </span>
+                </button>
+              )}
+              {isAuthenticated && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileOpen(false);
+                    setRoleModalOpen(true);
+                  }}
+                  className="flex items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-medium text-navy-900 hover:bg-indigo-50"
+                >
+                  <SlidersHorizontal className="h-4 w-4 text-indigo-600" />
+                  Account & Roles ({effectiveMode})
+                </button>
               )}
               <div className="my-2 border-t border-slate-100 pt-2">
                 {isAuthenticated ? (
@@ -251,6 +351,7 @@ export default function MainLayout() {
           </div>
         </div>
       </footer>
+      <RoleSettingsModal isOpen={roleModalOpen} onClose={() => setRoleModalOpen(false)} />
     </div>
   );
 }

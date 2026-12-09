@@ -29,6 +29,20 @@ def _hash_reset_token(raw_token: str) -> str:
     return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
 
 
+def _issue_access_token_for_user(user: User) -> str:
+    canonical = canonicalize_role(user.role)
+    return create_access_token(
+        identity=str(user.id),
+        additional_claims={
+            "role": user.role,
+            "canonical_role": canonical,
+            "roles": user.get_role_names(),
+            "assigned_roles": user.get_assigned_roles(),
+            "active_mode": user.get_active_mode(),
+        },
+    )
+
+
 def _ensure_role_membership(user: User, role_name: str) -> None:
     role_obj = db.session.execute(select(Role).where(Role.name == role_name)).scalar_one_or_none()
     if role_obj is None:
@@ -184,6 +198,7 @@ def register_user(data: dict) -> dict:
         email=email,
         password_hash=generate_password_hash(password),
         role=role,
+        active_mode=canonical.upper(),
         is_active=True,
         email_verified=False,
     )
@@ -274,11 +289,7 @@ def verify_email_otp(data: dict) -> dict:
         raise AppError("Invalid verification code or email", status_code=400, code="INVALID_OTP")
 
     if user.email_verified:
-        canonical = canonicalize_role(user.role)
-        access_token = create_access_token(
-            identity=str(user.id),
-            additional_claims={"role": user.role, "canonical_role": canonical, "roles": user.get_role_names()},
-        )
+        access_token = _issue_access_token_for_user(user)
         return {"user": user.to_dict(), "access_token": access_token, "already_verified": True}
 
     now = utcnow()
@@ -331,11 +342,7 @@ def verify_email_otp(data: dict) -> dict:
     record_audit_log(user.id, "user.email_verified", "user", user.id, {})
     db.session.commit()
 
-    canonical = canonicalize_role(user.role)
-    access_token = create_access_token(
-        identity=str(user.id),
-        additional_claims={"role": user.role, "canonical_role": canonical, "roles": user.get_role_names()},
-    )
+    access_token = _issue_access_token_for_user(user)
     return {"user": user.to_dict(), "access_token": access_token, "already_verified": False}
 
 
@@ -523,9 +530,99 @@ def authenticate_user(data: dict) -> dict:
             details={"email": user.email, "verification_required": True},
         )
 
-    canonical = canonicalize_role(user.role)
-    access_token = create_access_token(
-        identity=str(user.id),
-        additional_claims={"role": user.role, "canonical_role": canonical, "roles": user.get_role_names()},
+    access_token = _issue_access_token_for_user(user)
+    return {"user": user.to_dict(), "access_token": access_token}
+
+
+def enable_secondary_role(current_user: User, data: dict) -> dict:
+    if not isinstance(data, dict):
+        raise AppError("Invalid JSON request body", status_code=400, code="INVALID_PAYLOAD")
+
+    raw_role = data.get("role")
+    if not isinstance(raw_role, str) or not raw_role.strip():
+        raise AppError("Target role ('CONSUMER' or 'PROVIDER') is required", status_code=400, code="INVALID_ROLE")
+
+    target_canonical = canonicalize_role(raw_role)
+    if target_canonical == "admin":
+        raise AppError("Cannot self-assign ADMIN role", status_code=403, code="FORBIDDEN")
+    if target_canonical not in {"consumer", "provider"}:
+        raise AppError("Role must be 'CONSUMER' or 'PROVIDER'", status_code=400, code="INVALID_ROLE")
+
+    user = db.session.execute(select(User).where(User.id == current_user.id).with_for_update()).scalar_one()
+    _ensure_role_membership(user, target_canonical)
+
+    if target_canonical == "provider" and user.provider_profile is None:
+        org_name = (
+            data.get("organization_name").strip()
+            if isinstance(data.get("organization_name"), str) and data.get("organization_name").strip()
+            else user.full_name
+        )
+        provider_type = (
+            data.get("provider_type").strip()
+            if isinstance(data.get("provider_type"), str) and data.get("provider_type").strip()
+            else "general"
+        )
+        db.session.add(
+            Provider(
+                user_id=user.id,
+                organization_name=org_name[:160],
+                provider_type=provider_type[:60],
+                status="approved",
+                verified_at=utcnow(),
+            )
+        )
+
+    switch_to_enabled = data.get("switch_to_enabled", True)
+    if switch_to_enabled:
+        user.active_mode = target_canonical.upper()
+    elif not user.active_mode:
+        user.active_mode = canonicalize_role(user.role).upper()
+
+    db.session.flush()
+    db.session.refresh(user)
+    record_audit_log(
+        user.id,
+        "user.role_enabled",
+        "user",
+        user.id,
+        {"enabled_role": target_canonical.upper(), "active_mode": user.get_active_mode()},
     )
+    db.session.commit()
+
+    access_token = _issue_access_token_for_user(user)
+    return {
+        "user": user.to_dict(),
+        "access_token": access_token,
+        "enabled_role": target_canonical.upper(),
+    }
+
+
+def switch_active_mode(current_user: User, data: dict) -> dict:
+    if not isinstance(data, dict):
+        raise AppError("Invalid JSON request body", status_code=400, code="INVALID_PAYLOAD")
+
+    raw_mode = data.get("active_mode") or data.get("mode")
+    if not isinstance(raw_mode, str) or not raw_mode.strip():
+        raise AppError("active_mode is required", status_code=400, code="INVALID_MODE")
+
+    target_canonical = canonicalize_role(raw_mode)
+    if target_canonical not in {"consumer", "provider", "admin"}:
+        raise AppError("active_mode must be 'CONSUMER', 'PROVIDER', or 'ADMIN'", status_code=400, code="INVALID_MODE")
+
+    target_mode = target_canonical.upper()
+    user = db.session.execute(select(User).where(User.id == current_user.id).with_for_update()).scalar_one()
+
+    if target_mode not in user.get_assigned_roles():
+        db.session.rollback()
+        raise AppError(
+            f"You cannot switch to {target_mode} mode because that role is not enabled on your account.",
+            status_code=403,
+            code="ROLE_NOT_ASSIGNED",
+        )
+
+    user.active_mode = target_mode
+    record_audit_log(user.id, "user.active_mode_switched", "user", user.id, {"active_mode": target_mode})
+    db.session.commit()
+
+    access_token = _issue_access_token_for_user(user)
     return {"user": user.to_dict(), "access_token": access_token}

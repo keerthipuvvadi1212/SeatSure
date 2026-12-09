@@ -137,6 +137,7 @@ def update_user_by_admin(admin_user: User, user_id: uuid.UUID, data: dict) -> di
                     verified_at=utcnow(),
                 )
             )
+        target.active_mode = new_role.upper()
 
     record_audit_log(
         admin_user.id,

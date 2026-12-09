@@ -36,10 +36,14 @@ export default function LoginPage() {
       if (from) {
         navigate(from, { replace: true });
       } else {
+        const mode = (user.active_mode || "").toUpperCase();
         const canonical = user.canonical_role || user.role;
-        if (canonical === "admin") navigate("/admin", { replace: true });
-        else if (canonical === "provider" || canonical === "organizer") navigate("/provider", { replace: true });
-        else navigate("/dashboard", { replace: true });
+        if (mode === "ADMIN" || canonical === "admin") navigate("/admin", { replace: true });
+        else if (mode === "PROVIDER" || (!mode && (canonical === "provider" || canonical === "organizer"))) {
+          navigate("/provider", { replace: true });
+        } else {
+          navigate("/dashboard", { replace: true });
+        }
       }
     } catch (err) {
       const errCode = err?.response?.data?.code;

@@ -151,6 +151,8 @@ class Reservation(db.Model):
             "unit_code": self.unit.unit_code if self.unit else None,
             "hold_id": str(self.hold_id),
             "quantity": self.quantity,
+            "price_per_unit": float(self.resource.price_per_unit) if self.resource and self.resource.price_per_unit is not None else 0.0,
+            "total_price": round(float(self.resource.price_per_unit or 0.0) * self.quantity, 2) if self.resource else 0.0,
             "slot_start": to_iso_utc(self.slot_start),
             "slot_end": to_iso_utc(self.slot_end),
             "metadata": self.metadata_json or {},

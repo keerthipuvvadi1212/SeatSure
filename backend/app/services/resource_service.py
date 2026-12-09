@@ -432,6 +432,16 @@ def update_resource(provider_user: User, resource_id: uuid.UUID, data: dict) -> 
             resource.description = require_non_empty_string(data["description"], "Description", max_length=5000)
         if "location" in data:
             resource.location = require_non_empty_string(data["location"], "Location", max_length=255)
+        if "requires_approval" in data:
+            resource.requires_approval = bool(data["requires_approval"])
+        if "price_per_unit" in data and data["price_per_unit"] is not None:
+            try:
+                price = float(data["price_per_unit"])
+            except (TypeError, ValueError):
+                raise AppError("price_per_unit must be a number", status_code=400, code="VALIDATION_ERROR")
+            if price < 0:
+                raise AppError("price_per_unit cannot be negative", status_code=400, code="VALIDATION_ERROR")
+            resource.price_per_unit = round(price, 2)
         if "status" in data:
             new_status = str(data["status"]).strip().lower()
             if new_status not in {"active", "inactive", "maintenance"}:

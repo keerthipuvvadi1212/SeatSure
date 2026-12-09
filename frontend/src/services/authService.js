@@ -29,4 +29,12 @@ export const authService = {
     const res = await api.get("/auth/me");
     return res.data.data;
   },
+  async enableSecondaryRole(payload) {
+    const res = await api.post("/auth/roles/enable", payload);
+    return { ...res.data.data, message: res.data.message };
+  },
+  async switchActiveMode(activeMode) {
+    const res = await api.put("/auth/active-mode", { active_mode: activeMode });
+    return { ...res.data.data, message: res.data.message };
+  },
 };

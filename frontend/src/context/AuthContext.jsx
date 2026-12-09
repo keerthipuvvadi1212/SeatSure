@@ -11,6 +11,36 @@ function resolveCanonicalRole(user) {
   return "consumer";
 }
 
+function normalizeAssignedRoles(user) {
+  if (!user) return [];
+  if (Array.isArray(user.assigned_roles) && user.assigned_roles.length > 0) {
+    return Array.from(new Set(user.assigned_roles.map((r) => String(r).trim().toUpperCase())));
+  }
+  if (Array.isArray(user.roles) && user.roles.length > 0) {
+    return Array.from(
+      new Set(
+        user.roles.map((r) => {
+          const low = String(r).trim().toLowerCase();
+          if (low === "organizer" || low === "provider") return "PROVIDER";
+          if (low === "admin") return "ADMIN";
+          return "CONSUMER";
+        })
+      )
+    );
+  }
+  const canonical = resolveCanonicalRole(user);
+  return canonical ? [canonical.toUpperCase()] : [];
+}
+
+function resolveActiveMode(user, assignedRoles) {
+  if (!user) return null;
+  const raw = (user.active_mode || "").trim().toUpperCase();
+  if (raw && assignedRoles.includes(raw)) return raw;
+  const canonical = resolveCanonicalRole(user)?.toUpperCase();
+  if (canonical && assignedRoles.includes(canonical)) return canonical;
+  return assignedRoles[0] || "CONSUMER";
+}
+
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -70,6 +100,24 @@ export function AuthProvider({ children }) {
     return data.user;
   }, []);
 
+  const enableSecondaryRole = useCallback(async (payload) => {
+    const data = await authService.enableSecondaryRole(payload);
+    if (data.access_token) {
+      localStorage.setItem("seatsure_token", data.access_token);
+    }
+    setUser(data.user);
+    return data;
+  }, []);
+
+  const switchActiveMode = useCallback(async (mode) => {
+    const data = await authService.switchActiveMode(mode);
+    if (data.access_token) {
+      localStorage.setItem("seatsure_token", data.access_token);
+    }
+    setUser(data.user);
+    return data.user;
+  }, []);
+
   const logout = useCallback(() => {
     localStorage.removeItem("seatsure_token");
     setUser(null);
@@ -77,23 +125,38 @@ export function AuthProvider({ children }) {
 
   const value = useMemo(() => {
     const canonicalRole = resolveCanonicalRole(user);
-    const roles = user?.roles || (canonicalRole ? [canonicalRole] : []);
+    const assignedRoles = normalizeAssignedRoles(user);
+    const activeMode = resolveActiveMode(user, assignedRoles);
+    const roles = user?.roles || assignedRoles.map((r) => r.toLowerCase());
+    const hasConsumerRole = assignedRoles.includes("CONSUMER");
+    const hasProviderRole = assignedRoles.includes("PROVIDER");
+    const hasAdminRole = assignedRoles.includes("ADMIN") || canonicalRole === "admin";
+    const isDualRole = hasConsumerRole && hasProviderRole;
+
     return {
       user,
       loading,
       canonicalRole,
       roles,
+      assignedRoles,
+      activeMode,
+      isDualRole,
+      hasConsumerRole,
+      hasProviderRole,
       isAuthenticated: Boolean(user),
-      isAdmin: canonicalRole === "admin" || roles.includes("admin"),
-      isProvider: canonicalRole === "provider" || roles.includes("provider"),
-      isOrganizer: canonicalRole === "provider" || roles.includes("provider"),
+      isAdmin: hasAdminRole,
+      isConsumer: hasConsumerRole,
+      isProvider: hasProviderRole,
+      isOrganizer: hasProviderRole,
       login,
       register,
       verifyEmail,
+      enableSecondaryRole,
+      switchActiveMode,
       logout,
       refreshUser: loadSession,
     };
-  }, [user, loading, login, register, verifyEmail, logout, loadSession]);
+  }, [user, loading, login, register, verifyEmail, enableSecondaryRole, switchActiveMode, logout, loadSession]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

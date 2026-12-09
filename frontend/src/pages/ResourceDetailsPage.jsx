@@ -42,9 +42,11 @@ function defaultFutureLocal(hoursAhead = 2) {
 
 export default function ResourceDetailsPage() {
   const { id } = useParams();
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, hasConsumerRole, isAdmin, enableSecondaryRole } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
+  const canReserveAsConsumer = !isAuthenticated || isAdmin || hasConsumerRole !== false;
+  const [enablingConsumer, setEnablingConsumer] = useState(false);
 
   const [resource, setResource] = useState(null);
   const [seatMap, setSeatMap] = useState(null);
@@ -725,9 +727,36 @@ export default function ResourceDetailsPage() {
                   </div>
                 )}
 
+                {!canReserveAsConsumer && (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                    <p className="font-semibold">Provider-Only Account</p>
+                    <p className="mt-0.5">
+                      Enable Consumer access on your account to reserve resources across domains.
+                    </p>
+                    <button
+                      type="button"
+                      disabled={enablingConsumer}
+                      onClick={async () => {
+                        setEnablingConsumer(true);
+                        try {
+                          await enableSecondaryRole({ role: "CONSUMER", switch_to_enabled: false });
+                          toast.success("Consumer access enabled! You can now hold and confirm reservations.");
+                        } catch (err) {
+                          toast.error(extractErrorMessage(err, "Unable to enable Consumer role."));
+                        } finally {
+                          setEnablingConsumer(false);
+                        }
+                      }}
+                      className="mt-2 rounded-lg bg-amber-700 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-amber-800 disabled:opacity-60"
+                    >
+                      {enablingConsumer ? "Enabling..." : "Enable Consumer Access Now"}
+                    </button>
+                  </div>
+                )}
+
                 <button
                   type="submit"
-                  disabled={submitting || isMaintenance || noUnitsAvailableForSlot}
+                  disabled={submitting || isMaintenance || noUnitsAvailableForSlot || !canReserveAsConsumer}
                   className="w-full rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 py-3 text-sm font-semibold text-white shadow-md hover:from-indigo-700 hover:to-violet-700 disabled:opacity-60 transition"
                 >
                   {isMaintenance

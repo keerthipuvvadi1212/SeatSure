@@ -4,10 +4,12 @@ from app.middleware.auth import require_auth
 from app.models.user import User
 from app.services.auth_service import (
     authenticate_user,
+    enable_secondary_role,
     register_user,
     request_password_reset,
     resend_verification_otp,
     reset_password_with_token,
+    switch_active_mode,
     verify_email_otp,
 )
 from app.utils.responses import success_response
@@ -73,3 +75,29 @@ def login():
 @require_auth
 def me(current_user: User):
     return success_response({"user": current_user.to_dict()}, message="Authenticated user fetched")
+
+
+@auth_bp.post("/roles/enable")
+@require_auth
+@limiter.limit("15 per minute")
+def enable_role_route(current_user: User):
+    payload = request.get_json(silent=True)
+    result = enable_secondary_role(current_user, payload)
+    return success_response(
+        result,
+        message=f"{result['enabled_role']} role enabled on your account",
+        status_code=200,
+    )
+
+
+@auth_bp.put("/active-mode")
+@auth_bp.post("/active-mode")
+@require_auth
+def switch_active_mode_route(current_user: User):
+    payload = request.get_json(silent=True)
+    result = switch_active_mode(current_user, payload)
+    return success_response(
+        result,
+        message=f"Switched active mode to {result['user']['active_mode']}",
+        status_code=200,
+    )

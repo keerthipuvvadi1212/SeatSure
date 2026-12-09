@@ -102,6 +102,7 @@ class User(db.Model):
     email = db.Column(db.String(255), nullable=False, unique=True, index=True)
     password_hash = db.Column(db.String(255), nullable=False)
     role = db.Column(db.String(20), nullable=False, default="user", server_default="user")
+    active_mode = db.Column(db.String(20), nullable=False, default="CONSUMER", server_default="CONSUMER")
     is_active = db.Column(db.Boolean, nullable=False, default=True, server_default="true")
     email_verified = db.Column(db.Boolean, nullable=False, default=False, server_default="true")
     email_verified_at = db.Column(db.DateTime(timezone=True), nullable=True)
@@ -120,12 +121,29 @@ class User(db.Model):
             "role IN ('user', 'organizer', 'consumer', 'provider', 'admin')",
             name="ck_users_role_valid",
         ),
+        CheckConstraint(
+            "active_mode IN ('CONSUMER', 'PROVIDER', 'ADMIN')",
+            name="ck_users_active_mode_valid",
+        ),
     )
 
     def get_role_names(self) -> list[str]:
         names = {ur.role.name for ur in self.user_roles if ur.role}
         names.add(canonicalize_role(self.role))
         return sorted(names)
+
+    def get_assigned_roles(self) -> list[str]:
+        return [r.upper() for r in self.get_role_names()]
+
+    def get_active_mode(self) -> str:
+        assigned = self.get_assigned_roles()
+        mode = (self.active_mode or "").strip().upper()
+        if mode in assigned:
+            return mode
+        primary = canonicalize_role(self.role).upper()
+        if primary in assigned:
+            return primary
+        return assigned[0] if assigned else "CONSUMER"
 
     def to_dict(self) -> dict:
         return {
@@ -135,6 +153,8 @@ class User(db.Model):
             "role": self.role,
             "canonical_role": canonicalize_role(self.role),
             "roles": self.get_role_names(),
+            "assigned_roles": self.get_assigned_roles(),
+            "active_mode": self.get_active_mode(),
             "is_active": self.is_active,
             "email_verified": self.email_verified,
             "email_verified_at": to_iso_utc(self.email_verified_at),

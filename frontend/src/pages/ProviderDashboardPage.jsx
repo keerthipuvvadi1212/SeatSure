@@ -1,32 +1,41 @@
 import { useCallback, useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import {
+  ArrowLeftRight,
   BarChart3,
   CheckCircle2,
   Clock,
+  ExternalLink,
   Layers,
   Leaf,
+  Pencil,
   PlusCircle,
   QrCode,
   RefreshCw,
   ShieldCheck,
   Ticket,
   Trash2,
+  UserCheck,
   Wrench,
+  X,
   XCircle,
 } from "lucide-react";
 import { providerService } from "../services/providerService";
 import { resourceService } from "../services/resourceService";
 import { innovationService } from "../services/innovationService";
+import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
 import { extractErrorMessage, formatEventDate } from "../utils/formatters";
 import { getDomainMeta } from "../utils/domainMeta";
 import LoadingSpinner from "../components/LoadingSpinner";
 import EmptyState from "../components/EmptyState";
 import StatusBadge from "../components/StatusBadge";
+import RoleSettingsModal from "../components/RoleSettingsModal";
 import { AnimatedNumber, HoverLiftCard, PageTransition } from "../components/MotionPrimitives";
 
 export default function ProviderDashboardPage() {
+  const { user, isDualRole, hasConsumerRole, isAdmin, switchActiveMode } = useAuth();
+  const navigate = useNavigate();
   const toast = useToast();
   const [provider, setProvider] = useState(null);
   const [summary, setSummary] = useState(null);
@@ -36,6 +45,21 @@ export default function ProviderDashboardPage() {
   const [green, setGreen] = useState(null);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState("resources");
+  const [roleModalOpen, setRoleModalOpen] = useState(false);
+
+  // Edit resource / availability modal state
+  const [editingRes, setEditingRes] = useState(null);
+  const [editForm, setEditForm] = useState({
+    title: "",
+    location: "",
+    description: "",
+    status: "active",
+    price_per_unit: "0",
+    requires_approval: false,
+    capacity: "",
+    units: [],
+  });
+  const [savingEdit, setSavingEdit] = useState(false);
 
   // QR Check-In state
   const [qrInput, setQrInput] = useState("");
@@ -128,6 +152,53 @@ export default function ProviderDashboardPage() {
     }
   };
 
+  const openEditModal = (res) => {
+    setEditingRes(res);
+    setEditForm({
+      title: res.title || "",
+      location: res.location || "",
+      description: res.description || "",
+      status: res.status || "active",
+      price_per_unit: String(res.price_per_unit ?? 0),
+      requires_approval: Boolean(res.requires_approval),
+      capacity: res.availability?.total_capacity ? String(res.availability.total_capacity) : "",
+      units: (res.units || []).map((u) => ({ id: u.id, unit_code: u.unit_code, status: u.status })),
+    });
+  };
+
+  const handleSaveEdit = async (e) => {
+    e.preventDefault();
+    if (!editingRes || savingEdit) return;
+    setSavingEdit(true);
+    try {
+      const payload = {
+        title: editForm.title.trim(),
+        location: editForm.location.trim(),
+        description: editForm.description.trim(),
+        status: editForm.status,
+        price_per_unit: Number(editForm.price_per_unit) || 0,
+        requires_approval: Boolean(editForm.requires_approval),
+      };
+      if (editingRes.allocation_strategy === "quantity" && editForm.capacity) {
+        payload.capacity = Number(editForm.capacity);
+      }
+      if (editForm.units.length > 0) {
+        payload.unit_status_updates = editForm.units.map((u) => ({
+          unit_id: u.id,
+          status: u.status,
+        }));
+      }
+      await resourceService.update(editingRes.id, payload);
+      toast.success(`Updated "${payload.title}" and synced availability.`);
+      setEditingRes(null);
+      await loadData();
+    } catch (err) {
+      toast.error(extractErrorMessage(err, "Unable to update resource."));
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
   if (loading) {
     return <LoadingSpinner label="Loading provider console..." />;
   }
@@ -156,6 +227,33 @@ export default function ProviderDashboardPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          {isDualRole && (
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await switchActiveMode("CONSUMER");
+                  navigate("/dashboard");
+                } catch (err) {
+                  toast.error(extractErrorMessage(err, "Unable to switch mode."));
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50/80 px-3.5 py-2 text-xs font-semibold text-indigo-800 hover:bg-indigo-100"
+            >
+              <ArrowLeftRight className="h-3.5 w-3.5" />
+              Consumer Mode
+            </button>
+          )}
+          {user && hasConsumerRole === false && !isAdmin && (
+            <button
+              type="button"
+              onClick={() => setRoleModalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-white px-3.5 py-2 text-xs font-semibold text-indigo-700 shadow-sm hover:bg-indigo-50"
+            >
+              <UserCheck className="h-3.5 w-3.5" />
+              Enable Consumer Role
+            </button>
+          )}
           <button
             type="button"
             onClick={loadData}
@@ -318,14 +416,33 @@ export default function ProviderDashboardPage() {
                         </span>
                       </td>
                       <td className="px-5 py-4 text-right">
-                        <button
-                          type="button"
-                          onClick={() => handleDelete(res.id)}
-                          className="rounded-lg border border-rose-200 p-1.5 text-rose-600 hover:bg-rose-50"
-                          aria-label={`Delete ${res.title}`}
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <Link
+                            to={`/resources/${res.id}`}
+                            className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50 hover:text-navy-900"
+                            title="View public resource page"
+                            aria-label={`View ${res.title}`}
+                          >
+                            <ExternalLink className="h-4 w-4" />
+                          </Link>
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(res)}
+                            className="rounded-lg border border-indigo-200 p-1.5 text-indigo-600 hover:bg-indigo-50"
+                            title="Edit resource & availability"
+                            aria-label={`Edit ${res.title}`}
+                          >
+                            <Pencil className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDelete(res.id)}
+                            className="rounded-lg border border-rose-200 p-1.5 text-rose-600 hover:bg-rose-50"
+                            aria-label={`Delete ${res.title}`}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -350,31 +467,53 @@ export default function ProviderDashboardPage() {
               <thead className="bg-indigo-50/60 text-xs font-semibold uppercase text-slate-500">
                 <tr>
                   <th className="px-5 py-3.5">Reference</th>
+                  <th className="px-5 py-3.5">Customer</th>
                   <th className="px-5 py-3.5">Resource</th>
-                  <th className="px-5 py-3.5">Consumer</th>
-                  <th className="px-5 py-3.5">Allocation</th>
-                  <th className="px-5 py-3.5">Status / Approval</th>
+                  <th className="px-5 py-3.5">Date & Time</th>
+                  <th className="px-5 py-3.5">Booking & Fee Status</th>
                   <th className="px-5 py-3.5 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 bg-white/75">
-                {reservations.map((r) => (
+                {reservations.map((r) => {
+                  const totalPrice = Number(r.total_price ?? 0);
+                  const paymentLabel =
+                    totalPrice > 0
+                      ? `${r.status === "cancelled" ? "Released" : "Fee Due/Recorded"} ($${totalPrice.toFixed(2)})`
+                      : "Free Access";
+                  return (
                   <tr key={r.id}>
                     <td className="px-5 py-4 font-mono text-xs font-bold text-indigo-700">{r.reference_code}</td>
-                    <td className="px-5 py-4 font-semibold text-navy-900">{r.resource_title}</td>
                     <td className="px-5 py-4 text-xs text-slate-600">
                       <p className="font-medium text-navy-900">{r.user_name}</p>
                       <p>{r.user_email}</p>
                     </td>
+                    <td className="px-5 py-4 text-xs">
+                      <p className="font-semibold text-navy-900">{r.resource_title}</p>
+                      <p className="text-slate-500">
+                        Qty {r.quantity}
+                        {r.unit_code ? ` • Unit ${r.unit_code}` : ""}
+                      </p>
+                    </td>
                     <td className="px-5 py-4 text-xs text-slate-600">
-                      Qty {r.quantity}
-                      {r.unit_code ? ` • Unit ${r.unit_code}` : ""}
-                      {r.slot_start ? ` • ${formatEventDate(r.slot_start)}` : ""}
+                      <p className="font-medium text-navy-900">
+                        {formatEventDate(r.slot_start || r.created_at)}
+                      </p>
+                      {r.slot_end && (
+                        <p className="text-[11px] text-slate-400">
+                          Ends {formatEventDate(r.slot_end)}
+                        </p>
+                      )}
                     </td>
                     <td className="px-5 py-4 space-y-1">
-                      <StatusBadge status={r.status} />
+                      <div className="flex flex-wrap items-center gap-1">
+                        <StatusBadge status={r.status} />
+                        <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-600">
+                          {paymentLabel}
+                        </span>
+                      </div>
                       {r.approval_status && r.approval_status !== "not_required" && (
-                        <span className="ml-1 inline-block rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-800">
+                        <span className="inline-block rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-800">
                           {r.approval_status.replace(/_/g, " ")}
                         </span>
                       )}
@@ -405,7 +544,8 @@ export default function ProviderDashboardPage() {
                       )}
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -570,6 +710,156 @@ export default function ProviderDashboardPage() {
           </div>
         </div>
       )}
+
+      {editingRes && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-navy-950/50 p-4 backdrop-blur-sm">
+          <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-indigo-100 bg-white p-6 shadow-2xl">
+            <div className="flex items-start justify-between">
+              <div>
+                <h2 className="text-lg font-bold text-navy-900">Edit Resource & Availability</h2>
+                <p className="text-xs text-slate-500">{editingRes.title}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingRes(null)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
+                aria-label="Close edit modal"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveEdit} className="mt-4 space-y-4 text-sm">
+              <div>
+                <label className="block text-xs font-semibold text-navy-900">Title</label>
+                <input
+                  type="text"
+                  required
+                  value={editForm.title}
+                  onChange={(e) => setEditForm((p) => ({ ...p, title: e.target.value }))}
+                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="block text-xs font-semibold text-navy-900">Location</label>
+                  <input
+                    type="text"
+                    required
+                    value={editForm.location}
+                    onChange={(e) => setEditForm((p) => ({ ...p, location: e.target.value }))}
+                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-navy-900">Status</label>
+                  <select
+                    value={editForm.status}
+                    onChange={(e) => setEditForm((p) => ({ ...p, status: e.target.value }))}
+                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  >
+                    <option value="active">Active</option>
+                    <option value="maintenance">Maintenance</option>
+                    <option value="inactive">Inactive</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-navy-900">Description</label>
+                <textarea
+                  rows={2}
+                  required
+                  value={editForm.description}
+                  onChange={(e) => setEditForm((p) => ({ ...p, description: e.target.value }))}
+                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="block text-xs font-semibold text-navy-900">Fee Per Unit ($)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={editForm.price_per_unit}
+                    onChange={(e) => setEditForm((p) => ({ ...p, price_per_unit: e.target.value }))}
+                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                {editingRes.allocation_strategy === "quantity" && (
+                  <div>
+                    <label className="block text-xs font-semibold text-navy-900">Total Capacity</label>
+                    <input
+                      type="number"
+                      min="1"
+                      value={editForm.capacity}
+                      onChange={(e) => setEditForm((p) => ({ ...p, capacity: e.target.value }))}
+                      className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                    />
+                  </div>
+                )}
+              </div>
+              <label className="flex items-center gap-2 text-xs font-medium text-navy-900">
+                <input
+                  type="checkbox"
+                  checked={editForm.requires_approval}
+                  onChange={(e) => setEditForm((p) => ({ ...p, requires_approval: e.target.checked }))}
+                />
+                Require provider approval before check-in
+              </label>
+
+              {editForm.units.length > 0 && (
+                <div>
+                  <p className="mb-2 text-xs font-semibold text-navy-900">
+                    Individual Unit Availability ({editForm.units.length})
+                  </p>
+                  <div className="grid max-h-36 grid-cols-2 gap-2 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50 p-2.5 sm:grid-cols-3">
+                    {editForm.units.map((u, idx) => (
+                      <div key={u.id} className="flex items-center justify-between gap-1 rounded-lg bg-white p-2 text-xs">
+                        <span className="font-mono font-bold text-navy-900">{u.unit_code}</span>
+                        <select
+                          value={u.status}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setEditForm((prev) => ({
+                              ...prev,
+                              units: prev.units.map((item, i) => (i === idx ? { ...item, status: val } : item)),
+                            }));
+                          }}
+                          className="rounded border border-slate-200 px-1.5 py-0.5 text-[11px]"
+                        >
+                          <option value="available">available</option>
+                          <option value="maintenance">maintenance</option>
+                          <option value="inactive">inactive</option>
+                        </select>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingRes(null)}
+                  className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingEdit}
+                  className="rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-5 py-2 text-xs font-semibold text-white shadow-sm disabled:opacity-60"
+                >
+                  {savingEdit ? "Saving..." : "Save Changes"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      <RoleSettingsModal isOpen={roleModalOpen} onClose={() => setRoleModalOpen(false)} />
     </PageTransition>
   );
 }

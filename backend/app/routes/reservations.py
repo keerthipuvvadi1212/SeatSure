@@ -1,5 +1,5 @@
 from flask import Blueprint, request
-from app.middleware.auth import require_auth
+from app.middleware.auth import require_role
 from app.models.user import User
 from app.services.reservation_engine.cancellation_engine import (
     cancel_reservation,
@@ -20,7 +20,7 @@ reservations_bp = Blueprint("reservations", __name__, url_prefix="/api/reservati
 
 
 @reservations_bp.get("/holds")
-@require_auth
+@require_role("consumer", "user", "admin")
 def list_resource_holds_route(current_user: User):
     status_filter = request.args.get("status")
     holds = list_user_resource_holds(current_user, status_filter=status_filter)
@@ -28,7 +28,7 @@ def list_resource_holds_route(current_user: User):
 
 
 @reservations_bp.get("/holds/<string:hold_id>")
-@require_auth
+@require_role("consumer", "user", "admin")
 def get_resource_hold_route(hold_id: str, current_user: User):
     parsed_id = parse_uuid(hold_id, "hold ID")
     hold = get_user_resource_hold(current_user, parsed_id)
@@ -36,7 +36,7 @@ def get_resource_hold_route(hold_id: str, current_user: User):
 
 
 @reservations_bp.post("/holds/<string:hold_id>/confirm")
-@require_auth
+@require_role("consumer", "user", "admin")
 def confirm_resource_hold_route(hold_id: str, current_user: User):
     parsed_id = parse_uuid(hold_id, "hold ID")
     header_key = request.headers.get("Idempotency-Key")
@@ -65,7 +65,7 @@ def confirm_resource_hold_route(hold_id: str, current_user: User):
 
 
 @reservations_bp.post("/holds/<string:hold_id>/cancel")
-@require_auth
+@require_role("consumer", "user", "admin")
 def cancel_resource_hold_route(hold_id: str, current_user: User):
     parsed_id = parse_uuid(hold_id, "hold ID")
     hold = cancel_resource_hold(current_user, parsed_id)
@@ -73,7 +73,7 @@ def cancel_resource_hold_route(hold_id: str, current_user: User):
 
 
 @reservations_bp.get("/my")
-@require_auth
+@require_role("consumer", "user", "admin")
 def list_my_reservations_route(current_user: User):
     status_filter = request.args.get("status")
     reservations = list_user_reservations(current_user, status_filter=status_filter)
@@ -81,7 +81,7 @@ def list_my_reservations_route(current_user: User):
 
 
 @reservations_bp.get("/<string:reservation_id>")
-@require_auth
+@require_role("consumer", "user", "admin")
 def get_reservation_route(reservation_id: str, current_user: User):
     parsed_id = parse_uuid(reservation_id, "reservation ID")
     reservation = get_user_reservation(current_user, parsed_id)
@@ -89,7 +89,7 @@ def get_reservation_route(reservation_id: str, current_user: User):
 
 
 @reservations_bp.post("/<string:reservation_id>/cancel")
-@require_auth
+@require_role("consumer", "user", "admin")
 def cancel_reservation_route(reservation_id: str, current_user: User):
     parsed_id = parse_uuid(reservation_id, "reservation ID")
     reservation = cancel_reservation(current_user, parsed_id)
