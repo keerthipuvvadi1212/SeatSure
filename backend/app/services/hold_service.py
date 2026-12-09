@@ -10,7 +10,7 @@ from app.models.hold import Hold
 from app.models.user import User
 from app.services.expiration_service import expire_stale_holds_for_event, expire_stale_holds_for_event_in_tx
 from app.services.notification_service import create_notification
-from app.services.seat_map_service import validate_seat_labels_in_tx
+from app.services.seat_map_service import auto_pick_available_seats_in_tx, validate_seat_labels_in_tx
 from app.services.sync_helper import sync_legacy_event_availability
 from app.utils.errors import AppError
 from app.utils.time import utcnow
@@ -71,12 +71,21 @@ def create_hold(user: User, event_id: uuid.UUID, data: dict, ttl_seconds: int = 
                 code="INSUFFICIENT_SEATS",
             )
 
-        seat_labels = validate_seat_labels_in_tx(
-            event.id,
-            event.capacity,
-            data.get("seat_labels"),
-            quantity,
-        )
+        raw_labels = data.get("seat_labels")
+        if raw_labels is not None and not (isinstance(raw_labels, list) and len(raw_labels) == 0):
+            seat_labels = validate_seat_labels_in_tx(
+                event.id,
+                event.capacity,
+                raw_labels,
+                quantity,
+            )
+        else:
+            seat_labels = auto_pick_available_seats_in_tx(
+                event.id,
+                event.capacity,
+                quantity,
+                now=now,
+            )
 
         event.remaining_seats -= quantity
         sync_legacy_event_availability(event)

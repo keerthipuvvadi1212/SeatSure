@@ -198,23 +198,25 @@ export default function EventSeatMap({
                 {rowSeats.map((seat) => {
                   const isSelected = selectedSeats.includes(seat.label);
                   const matchesFilter = filteredSeatSet.has(seat.label);
-                  const isAvailable = seat.state === "available";
-                  const isHeld = seat.state === "held";
+                  const normalizedState = String(seat.state || "available").toLowerCase();
+                  const isAvailable = normalizedState === "available";
+                  const isHeld = normalizedState === "held";
+                  const isBooked = normalizedState === "booked" || normalizedState === "confirmed";
 
                   let styleClass =
-                    "border-emerald-300 bg-emerald-50 text-emerald-800 hover:border-indigo-500 hover:bg-indigo-50";
+                    "border-emerald-400 bg-emerald-50 text-emerald-800 hover:border-indigo-500 hover:bg-emerald-100";
                   if (isSelected) {
                     styleClass =
                       "border-indigo-600 bg-indigo-600 text-white shadow-sm ring-2 ring-indigo-300";
                   } else if (isHeld) {
                     styleClass =
                       "border-amber-300 bg-amber-100 text-amber-800 cursor-not-allowed opacity-90";
-                  } else if (!isAvailable) {
+                  } else if (isBooked || !isAvailable) {
                     styleClass =
-                      "border-rose-300 bg-rose-50 text-rose-700 cursor-not-allowed line-through opacity-85";
+                      "border-red-600 bg-red-500 text-white cursor-not-allowed line-through";
                   } else if (seat.is_premium) {
                     styleClass =
-                      "border-violet-300 bg-violet-50 text-violet-900 hover:border-indigo-600";
+                      "border-emerald-500 bg-emerald-100 text-emerald-900 ring-1 ring-amber-400 hover:border-indigo-600";
                   }
 
                   return (
@@ -223,11 +225,12 @@ export default function EventSeatMap({
                       type="button"
                       disabled={disabled || !isAvailable}
                       onClick={() => toggleSeat(seat)}
+                      data-seat-state={normalizedState}
                       title={`${seat.label} • Zone: ${seat.zone}${
                         seat.is_premium ? " • Premium" : ""
                       }${seat.is_aisle ? " • Aisle" : ""}${
                         seat.is_accessible ? " • Accessible" : ""
-                      } • ${seat.state.toUpperCase()}`}
+                      } • ${normalizedState.toUpperCase()}`}
                       className={`relative flex h-8 min-w-[2.25rem] items-center justify-center rounded-lg border px-1.5 text-[11px] font-bold transition ${styleClass} ${
                         !matchesFilter && isAvailable && !isSelected ? "opacity-30" : ""
                       }`}
@@ -255,10 +258,10 @@ export default function EventSeatMap({
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
         <div className="flex flex-wrap items-center gap-3">
           <span className="inline-flex items-center gap-1">
-            <span className="h-3 w-3 rounded border border-emerald-400 bg-emerald-100" /> Available
+            <span className="h-3 w-3 rounded border border-emerald-500 bg-emerald-100" /> Available
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="h-3 w-3 rounded border border-violet-400 bg-violet-100" /> Premium
+            <span className="h-3 w-3 rounded border border-emerald-500 bg-emerald-100 ring-1 ring-amber-400" /> Premium
           </span>
           <span className="inline-flex items-center gap-1">
             <span className="h-3 w-3 rounded bg-indigo-600" /> Selected
@@ -267,7 +270,7 @@ export default function EventSeatMap({
             <span className="h-3 w-3 rounded border border-amber-400 bg-amber-100" /> Held
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="h-3 w-3 rounded border border-rose-300 bg-rose-100" /> Booked
+            <span className="h-3 w-3 rounded border border-red-600 bg-red-500" /> Booked
           </span>
           {seatCounts.checked_at && (
             <span className="text-[10px] text-slate-400">

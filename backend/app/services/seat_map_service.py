@@ -63,60 +63,101 @@ def build_seat_catalog(capacity: int) -> list[dict]:
     return seats
 
 
-def get_claimed_seat_sets_in_tx(event_id: uuid.UUID, now=None) -> tuple[set[str], set[str]]:
+def get_claimed_seat_sets_in_tx(
+    event_id: uuid.UUID,
+    now=None,
+    capacity: int | None = None,
+) -> tuple[set[str], set[str], int, int]:
     current_time = now or utcnow()
-    held_seats: set[str] = set()
-    booked_seats: set[str] = set()
+    explicit_held: set[str] = set()
+    explicit_booked: set[str] = set()
 
     active_holds = db.session.execute(
-        select(Hold.seat_labels).where(
+        select(Hold.seat_labels, Hold.quantity).where(
             Hold.event_id == event_id,
             Hold.status == "active",
             Hold.expires_at > current_time,
         )
-    ).scalars().all()
-    for labels in active_holds:
+    ).all()
+    legacy_held_qty = 0
+    for labels, qty in active_holds:
+        legacy_held_qty += int(qty or 0)
         if isinstance(labels, list):
-            held_seats.update(str(s).upper() for s in labels)
+            explicit_held.update(str(s).upper() for s in labels)
 
     confirmed_bookings = db.session.execute(
-        select(Booking.seat_labels).where(Booking.event_id == event_id, Booking.status == "confirmed")
-    ).scalars().all()
-    for labels in confirmed_bookings:
+        select(Booking.seat_labels, Booking.quantity).where(
+            Booking.event_id == event_id, Booking.status == "confirmed"
+        )
+    ).all()
+    legacy_booked_qty = 0
+    for labels, qty in confirmed_bookings:
+        legacy_booked_qty += int(qty or 0)
         if isinstance(labels, list):
-            booked_seats.update(str(s).upper() for s in labels)
+            explicit_booked.update(str(s).upper() for s in labels)
 
+    res_held_qty = 0
+    res_booked_qty = 0
     linked_res = db.session.execute(
         select(Resource.id).where(Resource.legacy_event_id == event_id)
     ).scalar_one_or_none()
     if linked_res is not None:
         r_holds = db.session.execute(
-            select(ResourceHold.metadata_json).where(
+            select(ResourceHold.metadata_json, ResourceHold.quantity).where(
                 ResourceHold.resource_id == linked_res,
                 ResourceHold.status == "active",
                 ResourceHold.expires_at > current_time,
             )
-        ).scalars().all()
-        for meta in r_holds:
+        ).all()
+        for meta, qty in r_holds:
+            res_held_qty += int(qty or 0)
             if isinstance(meta, dict) and isinstance(meta.get("seat_labels"), list):
-                held_seats.update(str(s).upper() for s in meta["seat_labels"])
+                explicit_held.update(str(s).upper() for s in meta["seat_labels"])
 
         r_resv = db.session.execute(
-            select(Reservation.metadata_json).where(
+            select(Reservation.metadata_json, Reservation.quantity).where(
                 Reservation.resource_id == linked_res,
                 Reservation.status == "confirmed",
             )
-        ).scalars().all()
-        for meta in r_resv:
+        ).all()
+        for meta, qty in r_resv:
+            res_booked_qty += int(qty or 0)
             if isinstance(meta, dict) and isinstance(meta.get("seat_labels"), list):
-                booked_seats.update(str(s).upper() for s in meta["seat_labels"])
+                explicit_booked.update(str(s).upper() for s in meta["seat_labels"])
 
-    return held_seats, booked_seats
+    total_held_qty = legacy_held_qty + res_held_qty
+    total_booked_qty = legacy_booked_qty + res_booked_qty
+
+    booked_seats = set(explicit_booked)
+    held_seats = set(explicit_held) - booked_seats
+
+    # Deterministically assign seats for quantity-only holds/bookings without explicit seat_labels
+    # so every persisted booked or held seat is consistently reflected in the seat map.
+    unlabeled_booked = max(0, total_booked_qty - len(booked_seats))
+    unlabeled_held = max(0, total_held_qty - len(held_seats))
+    if (unlabeled_booked > 0 or unlabeled_held > 0) and capacity is not None:
+        catalog = build_seat_catalog(capacity)
+        for seat in catalog:
+            if unlabeled_booked <= 0:
+                break
+            lbl = seat["label"]
+            if lbl not in booked_seats and lbl not in held_seats:
+                booked_seats.add(lbl)
+                unlabeled_booked -= 1
+        for seat in catalog:
+            if unlabeled_held <= 0:
+                break
+            lbl = seat["label"]
+            if lbl not in booked_seats and lbl not in held_seats:
+                held_seats.add(lbl)
+                unlabeled_held -= 1
+
+    return held_seats, booked_seats, total_held_qty, total_booked_qty
 
 
 def auto_pick_available_seats_in_tx(event_id: uuid.UUID, capacity: int, quantity: int, now=None) -> list[str]:
     """Select the next `quantity` available seat labels deterministically inside a locked transaction."""
-    held_seats, booked_seats = get_claimed_seat_sets_in_tx(event_id, now=now)
+    held_seats, booked_seats, _, _ = get_claimed_seat_sets_in_tx(event_id, now=now, capacity=capacity)
     taken = held_seats | booked_seats
     picked = [
         seat["label"]
@@ -152,7 +193,7 @@ def validate_seat_labels_in_tx(
     if invalid:
         raise AppError(f"Invalid seat label(s): {', '.join(invalid)}", status_code=400, code="INVALID_SEATS")
 
-    held_seats, booked_seats = get_claimed_seat_sets_in_tx(event_id)
+    held_seats, booked_seats, _, _ = get_claimed_seat_sets_in_tx(event_id, capacity=capacity)
     taken = [s for s in cleaned if s in held_seats or s in booked_seats]
     if taken:
         raise AppError(
@@ -178,40 +219,10 @@ def get_event_seat_map(event_id: uuid.UUID) -> dict:
         raise AppError("Event not found", status_code=404, code="EVENT_NOT_FOUND")
 
     now = utcnow()
-    held_seats, booked_seats = get_claimed_seat_sets_in_tx(event_id, now=now)
-
-    # Compute exact database sums across active non-expired holds & confirmed bookings/reservations
-    legacy_held_qty = db.session.execute(
-        select(func.coalesce(func.sum(Hold.quantity), 0)).where(
-            Hold.event_id == event_id, Hold.status == "active", Hold.expires_at > now
-        )
-    ).scalar_one()
-    legacy_booked_qty = db.session.execute(
-        select(func.coalesce(func.sum(Booking.quantity), 0)).where(
-            Booking.event_id == event_id, Booking.status == "confirmed"
-        )
-    ).scalar_one()
-
-    res_held_qty = 0
-    res_booked_qty = 0
-    if linked_res_id is not None:
-        res_held_qty = db.session.execute(
-            select(func.coalesce(func.sum(ResourceHold.quantity), 0)).where(
-                ResourceHold.resource_id == linked_res_id,
-                ResourceHold.status == "active",
-                ResourceHold.expires_at > now,
-            )
-        ).scalar_one()
-        res_booked_qty = db.session.execute(
-            select(func.coalesce(func.sum(Reservation.quantity), 0)).where(
-                Reservation.resource_id == linked_res_id,
-                Reservation.status == "confirmed",
-            )
-        ).scalar_one()
-
     total_seats = int(event.capacity)
-    held_count = int(legacy_held_qty) + int(res_held_qty)
-    booked_count = int(legacy_booked_qty) + int(res_booked_qty)
+    held_seats, booked_seats, held_count, booked_count = get_claimed_seat_sets_in_tx(
+        event_id, now=now, capacity=total_seats
+    )
     available_count = max(0, total_seats - held_count - booked_count)
 
     catalog = build_seat_catalog(total_seats)

@@ -775,3 +775,90 @@ def test_targeted_techfest_event_deletion_preserves_summit_and_enforces_booking_
     assert blocked.status_code == 409
     assert "confirmed booking" in blocked.get_json()["message"].lower()
     assert client.get("/api/provider/dashboard", headers=prov_b_h).get_json()["data"]["summary"]["confirmed_reservations"] == 2
+
+
+def test_unlabeled_legacy_bookings_and_newly_booked_seats_mark_all_100_booked(app, client, register_and_login):
+    from app.extensions import db
+    from app.models.booking import Booking
+    from app.models.domain import Resource, ResourceAvailability
+    from app.models.event import Event
+    from app.models.hold import Hold
+
+    _, org_h = register_and_login("TF Host", "tf-host-100@example.com", role="provider")
+    cons1, c1_h = register_and_login("Buyer 98", "buyer98@example.com", role="consumer")
+    _, c2_h = register_and_login("Buyer 2", "buyer2@example.com", role="consumer")
+
+    ev = client.post(
+        "/api/events",
+        headers=org_h,
+        json={
+            "name": "TechFest 2026 Color Sync",
+            "description": "100 capacity event",
+            "location": "Hyderabad",
+            "event_date": (utcnow() + timedelta(days=5)).isoformat(),
+            "capacity": 100,
+        },
+    ).get_json()["data"]["event"]
+    ev_id = ev["id"]
+
+    # Simulate 98 seats booked in an earlier session WITHOUT explicit seat_labels
+    with app.app_context():
+        ev_row = db.session.get(Event, ev_id)
+        h_old = Hold(
+            user_id=cons1["id"],
+            event_id=ev_row.id,
+            quantity=98,
+            seat_labels=None,
+            status="confirmed",
+            expires_at=utcnow() + timedelta(minutes=2),
+        )
+        db.session.add(h_old)
+        db.session.flush()
+        b_old = Booking(
+            user_id=cons1["id"],
+            event_id=ev_row.id,
+            hold_id=h_old.id,
+            quantity=98,
+            seat_labels=None,
+            idempotency_key="old-98-unlabeled",
+            status="confirmed",
+        )
+        db.session.add(b_old)
+        ev_row.remaining_seats = 2
+        res_row = db.session.query(Resource).filter_by(legacy_event_id=ev_row.id).first()
+        avail_row = db.session.get(ResourceAvailability, res_row.id)
+        avail_row.remaining_capacity = 2
+        db.session.commit()
+        res_id = str(res_row.id)
+
+    # Seat map must show ALL 98 previously booked seats as 'booked' and only 2 as 'available'
+    smap1 = client.get(f"/api/events/{ev_id}/seat-map").get_json()["data"]["seat_map"]
+    assert smap1["summary"]["total_seats"] == 100
+    assert smap1["summary"]["booked_seats"] == 98
+    assert smap1["summary"]["available_seats"] == 2
+    assert sum(1 for s in smap1["seats"] if s["state"] == "booked") == 98
+    free_labels = [s["label"] for s in smap1["seats"] if s["state"] == "available"]
+    assert len(free_labels) == 2
+
+    # Second consumer holds and confirms the remaining 2 seats
+    h2 = client.post(
+        f"/api/resources/{res_id}/holds",
+        headers=c2_h,
+        json={"quantity": 2, "seat_labels": free_labels},
+    )
+    assert h2.status_code == 201
+    hold2_id = h2.get_json()["data"]["hold"]["id"]
+    c2 = client.post(
+        f"/api/reservations/holds/{hold2_id}/confirm",
+        headers={**c2_h, "Idempotency-Key": "confirm-final-2"},
+    )
+    assert c2.status_code == 200
+
+    # All 100 seats must now show as BOOKED and 0 AVAILABLE
+    smap2 = client.get(f"/api/events/{ev_id}/seat-map").get_json()["data"]["seat_map"]
+    assert smap2["summary"]["total_seats"] == 100
+    assert smap2["summary"]["booked_seats"] == 100
+    assert smap2["summary"]["available_seats"] == 0
+    assert smap2["summary"]["held_seats"] == 0
+    assert sum(1 for s in smap2["seats"] if s["state"] == "booked") == 100
+    assert sum(1 for s in smap2["seats"] if s["state"] == "available") == 0

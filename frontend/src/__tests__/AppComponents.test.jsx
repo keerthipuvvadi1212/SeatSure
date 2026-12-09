@@ -537,6 +537,7 @@ describe("Navigation and Dashboard Recommendation UI", () => {
         { label: "A1", row: "A", number: 1, zone: "front", is_aisle: true, is_premium: true, is_accessible: true, state: "available" },
         { label: "A2", row: "A", number: 2, zone: "front", is_aisle: false, is_premium: true, is_accessible: false, state: "held" },
         { label: "A3", row: "A", number: 3, zone: "front", is_aisle: true, is_premium: false, is_accessible: false, state: "booked" },
+        { label: "A4", row: "A", number: 4, zone: "front", is_aisle: false, is_premium: false, is_accessible: false, state: "confirmed" },
       ],
     };
 
@@ -548,6 +549,15 @@ describe("Navigation and Dashboard Recommendation UI", () => {
     expect(screen.getByText("120")).toBeInTheDocument();
     expect(screen.getByText("10")).toBeInTheDocument();
     expect(screen.getByText("20")).toBeInTheDocument();
+
+    expect(screen.getByRole("button", { name: /A1/i }).className).toContain("bg-emerald-");
+    expect(screen.getByRole("button", { name: /A2/i }).className).toContain("bg-amber-");
+    const a3 = screen.getByRole("button", { name: /A3/i });
+    const a4 = screen.getByRole("button", { name: /A4/i });
+    expect(a3.className).toContain("bg-red-500");
+    expect(a4.className).toContain("bg-red-500");
+    expect(a3).toBeDisabled();
+    expect(a4).toBeDisabled();
     unmount();
 
     const removeSpy = vi.spyOn(resourceService, "remove").mockResolvedValue({ success: true });
