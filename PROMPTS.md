@@ -103,3 +103,22 @@ This file documents the iterative engineering workflow, prompts, AI outputs, ide
   - Fixed `ck_res_alloc_type_valid` in both `app/models/reservation.py` and `migrations/versions/0002_multi_domain_platform.py` and re-applied migrations cleanly.
   - Verified all **21/21 Pytest tests** passing against real PostgreSQL 17, **6/6 Vitest tests** passing, Vite production build passing, and live backend + frontend + Vite proxy communication.
 - **Related Git commit**: `1640655` (`feat(platform): transform SeatSure into multi-domain reservation platform with 6 domains, RBAC, and verified PostgreSQL tests`)
+
+---
+
+## Entry 7 – Auth Security (OTP/Reset/SMTP), Interactive Domain Selectors, Innovations & Premium SaaS UI
+- **Date**: 2026-12-09
+- **Prompt given to AI**:
+  > Upgrade the existing SeatSure multi-domain platform without rebuilding or breaking the 6 core domains or Snovasys G1–G5 guarantees: add 6-digit registration OTP email verification, forgot/reset password with single-use hashed tokens, real configurable SMTP delivery, domain-specific interactive resource selection canvases, smart recommendations (rule-based), smart waitlists, group reservations, flexible rescheduling, real-time notifications, statistical demand/green analytics, maintenance mode, approval workflows, QR smart check-in passes, premium navy/indigo/violet glassmorphic UI, and Framer Motion animations respecting `prefers-reduced-motion`.
+- **What AI generated**:
+  - Backend security & innovation models (`EmailOTP`, `PasswordResetToken`, `WaitlistEntry`, `GroupReservation`, `GroupParticipant`, `Notification`, `MaintenanceWindow`), column extensions across `users`, `resources`, `resource_units`, `holds`, `bookings`, and `reservations`, plus safe Alembic migration `0003_enhancements`.
+  - Services (`email_service.py`, `seat_map_service.py`, `waitlist_service.py`, `group_service.py`, `reschedule_service.py`, `notification_service.py`, `insights_service.py`, `innovation_service.py`) and 19 new endpoints on `innovations_bp`, `auth_bp`, and `events_bp`.
+  - Frontend JSX upgrades (`VerifyEmailPage`, `ForgotPasswordPage`, `ResetPasswordPage`, `NotificationBell`, `MotionPrimitives`, 6 domain selector components under `components/selectors/`, plus upgraded dashboards, QR passes, and booking workflows).
+- **What was incorrect or incomplete**:
+  - Initial Alembic revision ID `0003_enhancements_and_innovations` exceeded PostgreSQL's `alembic_version.version_num` `VARCHAR(32)` limit (32 chars), causing `DataError` on `flask db upgrade`.
+  - Cross-checking backend services against frontend & tests uncovered mismatched field/route expectations that had to be aligned: `RESET_TOKEN_USED` vs `INVALID_RESET_TOKEN`, `Notification.event_type` (`waitlist_available`), waitlist payload `requested_quantity` & status `"offered"`, `GroupReservation.status === "forming"`, `rec.resource` nesting in recommendations, and `checkin_token=None` while `approval_status == "pending_approval"`.
+- **What I personally changed or verified**:
+  - Shortened Alembic revision ID to `0003_enhancements` (applied cleanly to PostgreSQL 17 `seatsure` DB).
+  - Updated all mismatched test and frontend keys (`requested_quantity`, `"offered"`, `"forming"`, `rec.resource`, `waitlist_available`, `/api/reservations/holds/:id/confirm`).
+  - Executed **32/32 PostgreSQL Pytest tests**, **8/8 Vitest tests**, Vite production build (`npm run build`), and live E2E verification (`127.0.0.1:5000` + `127.0.0.1:5173` Vite `/api` proxy).
+- **Related Git commit**: `7d459e6` (`feat(platform): add OTP/reset auth security, interactive 6-domain selectors, innovation engines & premium SaaS UI`)
