@@ -38,11 +38,13 @@ def _send_email_message(to_email: str, subject: str, plain_body: str, html_body:
     placeholder_users = {
         "your_real_email@gmail.com",
         "your.gmail@gmail.com",
+        "your_actual_email@gmail.com",
         "your_seatsure_sender@gmail.com",
     }
     placeholder_pws = {
         "abcdefghijklmnop",
         "your-16-char-app-password",
+        "your_16_char_app_password",
         "your_google_app_password",
     }
     if username.lower() in placeholder_users or password.lower() in placeholder_pws:
@@ -56,7 +58,7 @@ def _send_email_message(to_email: str, subject: str, plain_body: str, html_body:
         from_email = username
     from_name = current_app.config.get("SMTP_FROM_NAME", "SeatSure Platform").strip()
     use_tls = bool(current_app.config.get("SMTP_USE_TLS", True))
-    use_ssl = bool(current_app.config.get("SMTP_USE_SSL", False))
+    use_ssl = bool(current_app.config.get("SMTP_USE_SSL", False)) or port == 465
     timeout = int(current_app.config.get("SMTP_TIMEOUT_SECONDS", 10))
 
     msg = EmailMessage()
