@@ -1,4 +1,5 @@
 import {
+  Bike,
   CalendarDays,
   Cpu,
   Zap,
@@ -6,6 +7,43 @@ import {
   Car,
   Warehouse,
 } from "lucide-react";
+
+const VEHICLE_ALIASES = {
+  car: "car",
+  sedan: "car",
+  hatchback: "car",
+  bike: "bike",
+  two_wheeler: "bike",
+  "two-wheeler": "bike",
+  twowheeler: "bike",
+  motorcycle: "bike",
+  scooter: "bike",
+  suv: "suv",
+  ev: "ev",
+  electric: "ev",
+  electric_vehicle: "ev",
+  any: "any",
+  all: "any",
+};
+
+const VEHICLE_META = {
+  car: { key: "car", label: "Car", icon: Car },
+  bike: { key: "bike", label: "Bike", icon: Bike },
+  suv: { key: "suv", label: "SUV", icon: Car },
+  ev: { key: "ev", label: "Electric Vehicle", icon: Car },
+  any: { key: "any", label: "Any Vehicle", icon: Car },
+};
+
+export function normalizeVehicleType(rawValue) {
+  if (!rawValue) return "car";
+  const key = String(rawValue).trim().toLowerCase().replace(/\s+/g, "_");
+  return VEHICLE_ALIASES[key] || "car";
+}
+
+export function getVehicleTypeMeta(rawValue) {
+  const key = normalizeVehicleType(rawValue);
+  return VEHICLE_META[key] || VEHICLE_META.car;
+}
 
 export const DOMAIN_META = {
   event_booking: {

@@ -58,3 +58,37 @@ def parse_iso_datetime(value: str, field_name: str = "event_date") -> datetime:
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc)
+
+
+_VEHICLE_TYPE_ALIASES = {
+    "car": "car",
+    "sedan": "car",
+    "hatchback": "car",
+    "bike": "bike",
+    "two_wheeler": "bike",
+    "two-wheeler": "bike",
+    "twowheeler": "bike",
+    "motorcycle": "bike",
+    "scooter": "bike",
+    "suv": "suv",
+    "ev": "ev",
+    "electric": "ev",
+    "electric_vehicle": "ev",
+    "any": "any",
+    "all": "any",
+}
+
+
+def normalize_parking_vehicle_type(value, allow_any: bool = False) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise AppError("vehicle_type is required", status_code=400, code="INVALID_VEHICLE_TYPE")
+    key = value.strip().lower().replace(" ", "_")
+    canonical = _VEHICLE_TYPE_ALIASES.get(key)
+    if canonical is None or (canonical == "any" and not allow_any):
+        allowed = "car, bike, suv, ev, or any" if allow_any else "car, bike, suv, or ev"
+        raise AppError(
+            f"Unsupported vehicle_type '{value}'. Allowed values: {allowed}.",
+            status_code=400,
+            code="INVALID_VEHICLE_TYPE",
+        )
+    return canonical

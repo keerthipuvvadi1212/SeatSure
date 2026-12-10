@@ -1,6 +1,6 @@
 import { MapPin, ArrowRight, Layers } from "lucide-react";
 import { Link } from "react-router-dom";
-import { getDomainMeta } from "../utils/domainMeta";
+import { getDomainMeta, getVehicleTypeMeta } from "../utils/domainMeta";
 import { formatEventDate } from "../utils/formatters";
 
 function formatUnitMetric(resource, unitWord) {
@@ -28,8 +28,10 @@ function renderKeyMetrics(resource) {
       return `${d.connector_type || "Fast Charge"} • ${d.power_capacity_kw || 0} kW • ${formatUnitMetric(resource, "ports")}`;
     case "lab_equipment":
       return `${d.equipment_category || "Instrument"} • Supervisor: ${d.supervisor_name || "Assigned"} • ${formatUnitMetric(resource, "units")}`;
-    case "smart_parking":
-      return `Zone ${d.parking_zone || "-"} • ${d.vehicle_type || "car"}${d.is_ev_compatible ? " • EV Ready" : ""} • ${formatUnitMetric(resource, "slots")}`;
+    case "smart_parking": {
+      const vMeta = getVehicleTypeMeta(d.vehicle_type);
+      return `Zone ${d.parking_zone || "-"} • ${vMeta.label} Parking${d.is_ev_compatible ? " • EV Ready" : ""} • ${formatUnitMetric(resource, "slots")}`;
+    }
     case "warehouse_logistics":
       return `Cap ${d.dock_capacity || 0} • ${formatUnitMetric(resource, "docks")} • Cargo: ${(d.supported_cargo_types || []).slice(0, 2).join(", ")}`;
     default:

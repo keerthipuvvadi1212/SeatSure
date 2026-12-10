@@ -22,7 +22,7 @@ import { reservationService } from "../services/reservationService";
 import { domainService } from "../services/domainService";
 import { innovationService } from "../services/innovationService";
 import { extractErrorMessage, formatEventDate, generateIdempotencyKey } from "../utils/formatters";
-import { getDomainMeta } from "../utils/domainMeta";
+import { getDomainMeta, getVehicleTypeMeta } from "../utils/domainMeta";
 import LoadingSpinner from "../components/LoadingSpinner";
 import EmptyState from "../components/EmptyState";
 import HoldCountdownBadge from "../components/HoldCountdownBadge";
@@ -315,6 +315,16 @@ export default function UserDashboardPage() {
                     </div>
                     <p className="mt-2.5 text-sm font-bold text-navy-900">{resObj.title}</p>
                     <p className="text-xs text-slate-500">{resObj.location}</p>
+                    {resObj.domain_slug === "smart_parking" && resObj.details?.vehicle_type && (() => {
+                      const vMeta = getVehicleTypeMeta(resObj.details.vehicle_type);
+                      const VehicleIcon = vMeta.icon;
+                      return (
+                        <p className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-amber-800">
+                          <VehicleIcon className="h-3.5 w-3.5" />
+                          {vMeta.label} Parking
+                        </p>
+                      );
+                    })()}
 
                     {hasStructuredAvailability && (
                       <div className="mt-3 rounded-xl border border-slate-200/80 bg-slate-50/70 p-2.5 text-xs">

@@ -192,7 +192,7 @@ def test_lab_parking_warehouse_workflows_and_expiration(app, client, register_an
     p_hold = client.post(
         f"/api/resources/{park_id}/holds",
         headers=u1_headers,
-        json={"entry_time": entry, "exit_time": exit_t, "vehicle_type": "ev", "require_ev": True},
+        json={"entry_time": entry, "exit_time": exit_t, "vehicle_type": "car", "require_ev": True},
     )
     assert p_hold.status_code == 201
     p_hold_id = p_hold.get_json()["data"]["hold"]["id"]
@@ -423,3 +423,120 @@ def test_ev_charging_real_time_port_availability_sync_overlap_and_restoration(ap
 
     assert race_codes.count(201) == 1
     assert race_codes.count(409) == 3
+
+
+def test_smart_parking_enforces_provider_vehicle_type_car_vs_bike(client, register_and_login):
+    from datetime import timedelta
+    from app.utils.time import utcnow
+
+    _, prov_h = register_and_login("Park Prov", "park-vtype-prov@example.com", role="provider")
+    _, cons_h = register_and_login("Park Driver", "park-vtype-cons@example.com", role="consumer")
+
+    # 1. Create a Car-only parking resource
+    car_res = client.post(
+        "/api/resources",
+        headers=prov_h,
+        json={
+            "domain_slug": "smart_parking",
+            "title": "Metro Car Deck",
+            "description": "Dedicated sedan parking",
+            "location": "Bengaluru",
+            "details": {
+                "facility_name": "Metro Car Deck",
+                "parking_zone": "Level-1",
+                "vehicle_type": "car",
+                "is_ev_compatible": True,
+                "slot_count": 3,
+            },
+        },
+    )
+    assert car_res.status_code == 201
+    car_id = car_res.get_json()["data"]["resource"]["id"]
+
+    t1 = (utcnow() + timedelta(hours=2)).replace(minute=0, second=0, microsecond=0)
+    t2 = t1 + timedelta(hours=2)
+
+    # Consumer attempting Bike booking on Car-only facility must be rejected (400 VEHICLE_TYPE_MISMATCH)
+    bike_on_car = client.post(
+        f"/api/resources/{car_id}/holds",
+        headers=cons_h,
+        json={"entry_time": t1.isoformat(), "exit_time": t2.isoformat(), "vehicle_type": "bike"},
+    )
+    assert bike_on_car.status_code == 400
+    assert bike_on_car.get_json()["code"] == "VEHICLE_TYPE_MISMATCH"
+
+    # Car booking succeeds
+    car_ok = client.post(
+        f"/api/resources/{car_id}/holds",
+        headers=cons_h,
+        json={"entry_time": t1.isoformat(), "exit_time": t2.isoformat(), "vehicle_type": "car"},
+    )
+    assert car_ok.status_code == 201
+    assert car_ok.get_json()["data"]["hold"]["metadata"]["vehicle_type"] == "car"
+
+    # 2. Create a Bike-only parking resource
+    bike_res = client.post(
+        "/api/resources",
+        headers=prov_h,
+        json={
+            "domain_slug": "smart_parking",
+            "title": "Campus Two-Wheeler Bay",
+            "description": "Dedicated bike & scooter parking",
+            "location": "Hyderabad",
+            "details": {
+                "facility_name": "Campus Bike Bay",
+                "parking_zone": "Zone-B",
+                "vehicle_type": "bike",
+                "is_ev_compatible": False,
+                "slot_count": 3,
+            },
+        },
+    )
+    assert bike_res.status_code == 201
+    bike_id = bike_res.get_json()["data"]["resource"]["id"]
+
+    # Car booking on Bike-only facility must be rejected
+    car_on_bike = client.post(
+        f"/api/resources/{bike_id}/holds",
+        headers=cons_h,
+        json={"entry_time": t1.isoformat(), "exit_time": t2.isoformat(), "vehicle_type": "car"},
+    )
+    assert car_on_bike.status_code == 400
+    assert car_on_bike.get_json()["code"] == "VEHICLE_TYPE_MISMATCH"
+
+    # Bike (and legacy 'two_wheeler' alias) succeeds on Bike-only facility
+    bike_ok = client.post(
+        f"/api/resources/{bike_id}/holds",
+        headers=cons_h,
+        json={"entry_time": t1.isoformat(), "exit_time": t2.isoformat(), "vehicle_type": "bike"},
+    )
+    assert bike_ok.status_code == 201
+    assert bike_ok.get_json()["data"]["hold"]["metadata"]["vehicle_type"] == "bike"
+
+    # 3. Provider updates Bike facility -> Car; validation updates immediately for next bookings
+    upd = client.put(
+        f"/api/resources/{bike_id}",
+        headers=prov_h,
+        json={"details": {"vehicle_type": "car"}},
+    )
+    assert upd.status_code == 200
+    assert upd.get_json()["data"]["resource"]["details"]["vehicle_type"] == "car"
+
+    t3 = t2 + timedelta(hours=1)
+    t4 = t3 + timedelta(hours=1)
+    assert (
+        client.post(
+            f"/api/resources/{bike_id}/holds",
+            headers=cons_h,
+            json={"entry_time": t3.isoformat(), "exit_time": t4.isoformat(), "vehicle_type": "bike"},
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            f"/api/resources/{bike_id}/holds",
+            headers=cons_h,
+            json={"entry_time": t3.isoformat(), "exit_time": t4.isoformat(), "vehicle_type": "car"},
+        ).status_code
+        == 201
+    )

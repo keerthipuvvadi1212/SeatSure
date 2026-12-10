@@ -7,6 +7,7 @@ import NotFoundPage from "../pages/NotFoundPage";
 import EventSeatMap from "../components/selectors/EventSeatMap";
 import ComputeClusterSelector from "../components/selectors/ComputeClusterSelector";
 import EvStationSelector from "../components/selectors/EvStationSelector";
+import ParkingLayoutSelector from "../components/selectors/ParkingLayoutSelector";
 import MainLayout from "../layouts/MainLayout";
 import UserDashboardPage from "../pages/UserDashboardPage";
 import ProviderDashboardPage from "../pages/ProviderDashboardPage";
@@ -614,5 +615,47 @@ describe("Navigation and Dashboard Recommendation UI", () => {
 
     await vi.waitFor(() => expect(removeSpy).toHaveBeenCalledWith("res-del-1"));
     expect(await screen.findByText("TechFest 2026 has been deleted successfully.")).toBeInTheDocument();
+  });
+
+  it("enforces Smart Parking Provider vehicle type options and icons for Car-only and Bike-only facilities", () => {
+    const units = [{ id: "bay-1", unit_code: "SLOT-01", label: "SLOT-01", availability_status: "available" }];
+
+    const { rerender } = render(
+      <ParkingLayoutSelector
+        details={{ facility_name: "Car Plaza", parking_zone: "Z1", vehicle_type: "car" }}
+        units={units}
+        unitId="bay-1"
+        setUnitId={vi.fn()}
+        slotStart="2027-01-01T10:00"
+        setSlotStart={vi.fn()}
+        slotEnd="2027-01-01T12:00"
+        setSlotEnd={vi.fn()}
+        vehicleType="car"
+        setVehicleType={vi.fn()}
+        requireEv={false}
+        setRequireEv={vi.fn()}
+      />
+    );
+    expect(screen.getByText("Car Only")).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /Bike/i })).not.toBeInTheDocument();
+
+    rerender(
+      <ParkingLayoutSelector
+        details={{ facility_name: "Bike Deck", parking_zone: "Z2", vehicle_type: "bike" }}
+        units={units}
+        unitId="bay-1"
+        setUnitId={vi.fn()}
+        slotStart="2027-01-01T10:00"
+        setSlotStart={vi.fn()}
+        slotEnd="2027-01-01T12:00"
+        setSlotEnd={vi.fn()}
+        vehicleType="bike"
+        setVehicleType={vi.fn()}
+        requireEv={false}
+        setRequireEv={vi.fn()}
+      />
+    );
+    expect(screen.getByText("Bike Only")).toBeInTheDocument();
+    expect(screen.queryByText(/^Car$/)).not.toBeInTheDocument();
   });
 });

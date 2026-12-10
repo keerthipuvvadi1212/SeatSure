@@ -32,7 +32,12 @@ from app.services.reservation_engine.reconciliation_engine import (
 )
 from app.utils.errors import AppError
 from app.utils.time import utcnow
-from app.utils.validators import parse_iso_datetime, parse_positive_int, require_non_empty_string
+from app.utils.validators import (
+    normalize_parking_vehicle_type,
+    parse_iso_datetime,
+    parse_positive_int,
+    require_non_empty_string,
+)
 
 ALLOWED_EVENT_TYPES = {"conference", "workshop", "college_fest", "hackathon", "seminar", "concert", "other"}
 
@@ -279,7 +284,7 @@ def create_resource(provider_user: User, data: dict) -> dict:
     elif domain.slug == "smart_parking":
         facility = require_non_empty_string(details.get("facility_name") or title, "facility_name", max_length=160)
         zone = require_non_empty_string(details.get("parking_zone"), "parking_zone", max_length=60)
-        vehicle_type = require_non_empty_string(details.get("vehicle_type", "car"), "vehicle_type", max_length=40)
+        vehicle_type = normalize_parking_vehicle_type(details.get("vehicle_type", "car"), allow_any=True)
         is_ev = bool(details.get("is_ev_compatible", False))
 
         db.session.add(
@@ -481,6 +486,19 @@ def update_resource(provider_user: User, resource_id: uuid.UUID, data: dict) -> 
                 unit = db.session.get(ResourceUnit, uuid.UUID(str(uid)))
                 if unit and unit.resource_id == resource.id:
                     unit.status = u_status
+
+        if resource.parking_detail is not None:
+            det_payload = data.get("details") if isinstance(data.get("details"), dict) else data
+            if "vehicle_type" in det_payload and det_payload["vehicle_type"] is not None:
+                resource.parking_detail.vehicle_type = normalize_parking_vehicle_type(
+                    det_payload["vehicle_type"], allow_any=True
+                )
+            if "parking_zone" in det_payload and det_payload["parking_zone"] is not None:
+                resource.parking_detail.parking_zone = require_non_empty_string(
+                    det_payload["parking_zone"], "parking_zone", max_length=60
+                )
+            if "is_ev_compatible" in det_payload and det_payload["is_ev_compatible"] is not None:
+                resource.parking_detail.is_ev_compatible = bool(det_payload["is_ev_compatible"])
 
         record_audit_log(provider_user.id, "resource.updated", "resource", resource.id, {"status": resource.status})
         db.session.commit()

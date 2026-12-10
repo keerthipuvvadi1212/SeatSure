@@ -19,7 +19,13 @@ from app.services.reservation_engine.expiration_engine import expire_stale_resou
 from app.services.seat_map_service import auto_pick_available_seats_in_tx, validate_seat_labels_in_tx
 from app.utils.errors import AppError
 from app.utils.time import utcnow
-from app.utils.validators import parse_iso_datetime, parse_positive_int, parse_uuid, require_non_empty_string
+from app.utils.validators import (
+    normalize_parking_vehicle_type,
+    parse_iso_datetime,
+    parse_positive_int,
+    parse_uuid,
+    require_non_empty_string,
+)
 
 
 def _find_unit_overlap(unit_id: uuid.UUID, slot_start, slot_end) -> ResourceAllocation | None:
@@ -324,9 +330,28 @@ def create_resource_hold(user: User, resource_id: uuid.UUID, data: dict) -> dict
             requested_unit_id = parse_uuid(data["unit_id"], "unit_id") if data.get("unit_id") else None
             requested_unit_code = data.get("unit_code")
             require_ev = bool(data.get("require_ev", False))
-            if domain.slug == "smart_parking" and require_ev:
+            parking_vehicle_type = None
+            facility_vehicle_type = None
+            if domain.slug == "smart_parking":
                 parking_detail = db.session.get(ParkingFacilityDetail, resource.id)
-                if parking_detail and not parking_detail.is_ev_compatible:
+                facility_vehicle_type = normalize_parking_vehicle_type(
+                    parking_detail.vehicle_type if parking_detail else "car",
+                    allow_any=True,
+                )
+                raw_vehicle = data.get("vehicle_type")
+                if raw_vehicle is None or (isinstance(raw_vehicle, str) and not raw_vehicle.strip()):
+                    parking_vehicle_type = "car" if facility_vehicle_type == "any" else facility_vehicle_type
+                else:
+                    parking_vehicle_type = normalize_parking_vehicle_type(raw_vehicle, allow_any=False)
+                    if facility_vehicle_type != "any" and parking_vehicle_type != facility_vehicle_type:
+                        db.session.rollback()
+                        raise AppError(
+                            f"This parking facility only permits '{facility_vehicle_type.upper()}' parking. '{parking_vehicle_type.upper()}' bookings are not allowed.",
+                            status_code=400,
+                            code="VEHICLE_TYPE_MISMATCH",
+                        )
+                if require_ev and parking_detail and not parking_detail.is_ev_compatible:
+                    db.session.rollback()
                     raise AppError("This parking facility does not support EV charging slots", status_code=409, code="EV_NOT_SUPPORTED")
 
             unit = _select_and_lock_non_overlapping_unit(
@@ -356,7 +381,8 @@ def create_resource_hold(user: User, resource_id: uuid.UUID, data: dict) -> dict
                 metadata["supervisor_name"] = lab_d.supervisor_name if lab_d else None
                 metadata["laboratory_name"] = lab_d.laboratory_name if lab_d else None
             elif domain.slug == "smart_parking":
-                metadata["vehicle_type"] = str(data.get("vehicle_type") or "car").strip()
+                metadata["vehicle_type"] = parking_vehicle_type
+                metadata["facility_vehicle_type"] = facility_vehicle_type
                 metadata["ev_slot"] = unit.is_ev_compatible
 
         elif strategy == "hybrid_dock":

@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { Accessibility, Car, ShieldCheck, Umbrella, Zap } from "lucide-react";
+import { Accessibility, ShieldCheck, Umbrella, Zap } from "lucide-react";
+import { getVehicleTypeMeta, normalizeVehicleType } from "../../utils/domainMeta";
 
 export default function ParkingLayoutSelector({
   details = {},
@@ -38,17 +39,31 @@ export default function ParkingLayoutSelector({
     });
   }, [units, requireEv, onlyCovered, onlyAccessible, zonePref]);
 
+  const facilityVehicleType = normalizeVehicleType(details.vehicle_type);
+  const facilityVehicleMeta = getVehicleTypeMeta(facilityVehicleType);
+  const VehicleIcon = facilityVehicleMeta.icon;
+  const activeVehicleMeta = getVehicleTypeMeta(
+    facilityVehicleType === "any" ? vehicleType : facilityVehicleType
+  );
+  const ActiveVehicleIcon = activeVehicleMeta.icon;
+
   return (
     <div className="space-y-4">
       {/* Facility header & attribute filters */}
       <div className="rounded-xl border border-indigo-100 bg-indigo-50/50 p-3 space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <p className="text-xs font-bold text-navy-900">
-              {details.facility_name || "Smart Parking Facility"} • {details.parking_zone || details.zone || "Main Zone"}
-            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-xs font-bold text-navy-900">
+                {details.facility_name || "Smart Parking Facility"} • {details.parking_zone || details.zone || "Main Zone"}
+              </p>
+              <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                <VehicleIcon className="h-3 w-3" />
+                {facilityVehicleType === "any" ? "Any Vehicle" : `${facilityVehicleMeta.label} Only`}
+              </span>
+            </div>
             <p className="text-[11px] text-slate-600">
-              Interactive bay layout • Click an open bay to lock it for your stay
+              Interactive {facilityVehicleMeta.label.toLowerCase()} bay layout • Click an open bay to lock it for your stay
             </p>
           </div>
           {zones.length > 1 && (
@@ -131,7 +146,7 @@ export default function ParkingLayoutSelector({
                 >
                   <div className="flex w-full items-center justify-between">
                     <span className="text-xs font-extrabold">{u.label || u.unit_code}</span>
-                    <Car className="h-3.5 w-3.5 opacity-80" />
+                    <VehicleIcon className="h-3.5 w-3.5 opacity-80" />
                   </div>
                   <div className="mt-2 flex flex-wrap gap-1 text-[10px]">
                     <span className={`rounded px-1.5 py-0.5 uppercase font-bold ${isAvailable ? "bg-emerald-500/20 text-emerald-300" : "bg-rose-500/20 text-rose-200"}`}>
@@ -190,19 +205,32 @@ export default function ParkingLayoutSelector({
         </div>
         <div>
           <label className="flex items-center gap-1 text-xs font-medium text-slate-600">
-            <ShieldCheck className="h-3.5 w-3.5 text-indigo-600" /> Vehicle Type
+            <ActiveVehicleIcon className="h-3.5 w-3.5 text-indigo-600" /> Vehicle Type
           </label>
-          <select
-            value={vehicleType}
-            onChange={(e) => setVehicleType(e.target.value)}
-            disabled={disabled}
-            className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
-          >
-            <option value="car">Sedan / Car</option>
-            <option value="suv">SUV</option>
-            <option value="ev">Electric Vehicle</option>
-            <option value="bike">Two-Wheeler</option>
-          </select>
+          {facilityVehicleType === "any" ? (
+            <select
+              aria-label="Vehicle Type"
+              value={normalizeVehicleType(vehicleType) === "any" ? "car" : normalizeVehicleType(vehicleType)}
+              onChange={(e) => setVehicleType(e.target.value)}
+              disabled={disabled}
+              className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+            >
+              <option value="car">Car</option>
+              <option value="bike">Bike</option>
+              <option value="suv">SUV</option>
+              <option value="ev">Electric Vehicle</option>
+            </select>
+          ) : (
+            <div className="mt-1 flex items-center justify-between rounded-lg border border-indigo-200 bg-indigo-50/70 px-3 py-2 text-sm font-semibold text-navy-900">
+              <span className="inline-flex items-center gap-1.5">
+                <VehicleIcon className="h-4 w-4 text-indigo-600" />
+                {facilityVehicleMeta.label}
+              </span>
+              <span className="text-[10px] font-medium uppercase tracking-wide text-indigo-700">
+                Provider Locked
+              </span>
+            </div>
+          )}
         </div>
       </div>
     </div>

@@ -26,7 +26,7 @@ import { innovationService } from "../services/innovationService";
 import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
 import { extractErrorMessage, formatEventDate } from "../utils/formatters";
-import { getDomainMeta } from "../utils/domainMeta";
+import { getDomainMeta, getVehicleTypeMeta, normalizeVehicleType } from "../utils/domainMeta";
 import LoadingSpinner from "../components/LoadingSpinner";
 import EmptyState from "../components/EmptyState";
 import StatusBadge from "../components/StatusBadge";
@@ -57,6 +57,7 @@ export default function ProviderDashboardPage() {
     price_per_unit: "0",
     requires_approval: false,
     capacity: "",
+    vehicle_type: "car",
     units: [],
   });
   const [savingEdit, setSavingEdit] = useState(false);
@@ -188,6 +189,7 @@ export default function ProviderDashboardPage() {
       price_per_unit: String(res.price_per_unit ?? 0),
       requires_approval: Boolean(res.requires_approval),
       capacity: res.availability?.total_capacity ? String(res.availability.total_capacity) : "",
+      vehicle_type: normalizeVehicleType(res.details?.vehicle_type),
       units: (res.units || []).map((u) => ({ id: u.id, unit_code: u.unit_code, status: u.status })),
     });
   };
@@ -207,6 +209,9 @@ export default function ProviderDashboardPage() {
       };
       if (editingRes.allocation_strategy === "quantity" && editForm.capacity) {
         payload.capacity = Number(editForm.capacity);
+      }
+      if (editingRes.domain_slug === "smart_parking") {
+        payload.details = { vehicle_type: editForm.vehicle_type };
       }
       if (editForm.units.length > 0) {
         payload.unit_status_updates = editForm.units.map((u) => ({
@@ -414,6 +419,16 @@ export default function ProviderDashboardPage() {
                       <td className="px-5 py-4 text-xs text-slate-600">
                         <p className="font-medium text-navy-900">{meta.strategyLabel}</p>
                         {res.unit_count > 0 && <p>{res.unit_count} unit(s)</p>}
+                        {res.domain_slug === "smart_parking" && res.details?.vehicle_type && (() => {
+                          const vMeta = getVehicleTypeMeta(res.details.vehicle_type);
+                          const VehicleIcon = vMeta.icon;
+                          return (
+                            <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800 border border-amber-200">
+                              <VehicleIcon className="h-3 w-3" />
+                              {vMeta.label} Parking
+                            </span>
+                          );
+                        })()}
                       </td>
                       <td className="px-5 py-4">
                         <button
@@ -825,6 +840,22 @@ export default function ProviderDashboardPage() {
                       onChange={(e) => setEditForm((p) => ({ ...p, capacity: e.target.value }))}
                       className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                     />
+                  </div>
+                )}
+                {editingRes.domain_slug === "smart_parking" && (
+                  <div>
+                    <label className="block text-xs font-semibold text-navy-900">Allowed Vehicle Type</label>
+                    <select
+                      value={editForm.vehicle_type}
+                      onChange={(e) => setEditForm((p) => ({ ...p, vehicle_type: e.target.value }))}
+                      className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+                    >
+                      <option value="car">Car</option>
+                      <option value="bike">Bike</option>
+                      <option value="suv">SUV</option>
+                      <option value="ev">Electric Vehicle</option>
+                      <option value="any">Any Vehicle</option>
+                    </select>
                   </div>
                 )}
               </div>

@@ -20,7 +20,7 @@ import { innovationService } from "../services/innovationService";
 import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
 import { extractErrorMessage, formatEventDate, generateIdempotencyKey } from "../utils/formatters";
-import { getDomainMeta } from "../utils/domainMeta";
+import { getDomainMeta, normalizeVehicleType } from "../utils/domainMeta";
 import LoadingSpinner from "../components/LoadingSpinner";
 import HoldCountdownBadge from "../components/HoldCountdownBadge";
 import EventSeatMap from "../components/selectors/EventSeatMap";
@@ -238,6 +238,12 @@ export default function ResourceDetailsPage() {
             setUnloadingMins(detail.details.default_unloading_minutes);
           }
         }
+        if (detail.domain_slug === "smart_parking" && detail.details?.vehicle_type) {
+          const authoritativeType = normalizeVehicleType(detail.details.vehicle_type);
+          setVehicleType((prev) =>
+            authoritativeType === "any" ? (prev || "car") : authoritativeType
+          );
+        }
 
         if (isAuthenticated) {
           const holds = await reservationService.listHolds("active");
@@ -317,11 +323,13 @@ export default function ResourceDetailsPage() {
       };
     }
     if (slug === "smart_parking") {
+      const authoritative = normalizeVehicleType(resource.details?.vehicle_type);
+      const selectedType = authoritative === "any" ? normalizeVehicleType(vehicleType) : authoritative;
       return {
         unit_id: unitId || undefined,
         entry_time: new Date(slotStart).toISOString(),
         exit_time: new Date(slotEnd).toISOString(),
-        vehicle_type: vehicleType,
+        vehicle_type: selectedType,
         require_ev: requireEv,
       };
     }

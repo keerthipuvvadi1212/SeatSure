@@ -358,8 +358,9 @@ export default function AddResourcePage() {
                   <label className="block text-xs font-semibold text-navy-900">Vehicle Type</label>
                   <select value={vehicleType} onChange={(e) => setVehicleType(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm">
                     <option value="car">Car</option>
+                    <option value="bike">Bike</option>
                     <option value="suv">SUV</option>
-                    <option value="two_wheeler">Two-Wheeler</option>
+                    <option value="ev">Electric Vehicle</option>
                     <option value="any">Any Vehicle</option>
                   </select>
                 </div>
