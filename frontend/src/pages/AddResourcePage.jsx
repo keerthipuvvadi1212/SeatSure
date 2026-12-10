@@ -4,6 +4,7 @@ import { ArrowLeft, PlusCircle, AlertCircle } from "lucide-react";
 import { resourceService } from "../services/resourceService";
 import { useToast } from "../context/ToastContext";
 import { extractErrorMessage } from "../utils/formatters";
+import { PageTransition } from "../components/MotionPrimitives";
 
 export default function AddResourcePage() {
   const toast = useToast();
@@ -142,7 +143,7 @@ export default function AddResourcePage() {
   };
 
   return (
-    <div className="mx-auto max-w-3xl px-4 py-8 sm:px-6">
+    <PageTransition className="mx-auto max-w-3xl px-4 py-8 sm:px-6">
       <Link
         to="/provider"
         className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-600 hover:text-navy-900"
@@ -403,20 +404,20 @@ export default function AddResourcePage() {
             )}
           </div>
 
-          <div className="flex justify-end gap-3">
-            <Link to="/provider" className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-700">
+          <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+            <Link to="/provider" className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-700">
               Cancel
             </Link>
             <button
               type="submit"
               disabled={submitting}
-              className="rounded-xl bg-brand-600 px-6 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-brand-700 disabled:opacity-60 transition"
+              className="btn-futuristic min-h-[44px] rounded-xl bg-gradient-to-r from-brand-600 to-violet-600 px-6 py-2.5 text-sm font-semibold text-white shadow-sm hover:from-brand-700 hover:to-violet-700 disabled:opacity-60"
             >
               {submitting ? "Publishing..." : "Publish Resource"}
             </button>
           </div>
         </form>
       </div>
-    </div>
+    </PageTransition>
   );
 }

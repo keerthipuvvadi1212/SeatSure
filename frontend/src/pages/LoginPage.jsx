@@ -59,10 +59,10 @@ export default function LoginPage() {
   };
 
   return (
-    <PageTransition className="mx-auto max-w-4xl px-4 py-12 sm:py-16">
-      <div className="grid overflow-hidden rounded-3xl border border-indigo-100 bg-white/95 shadow-glass md:grid-cols-12">
+    <PageTransition className="mx-auto max-w-4xl px-3 py-8 sm:px-4 sm:py-16">
+      <div className="glow-border-card grid overflow-hidden rounded-3xl border border-indigo-100 bg-white/95 shadow-glass md:grid-cols-12">
         {/* Left Branding Panel */}
-        <div className="bg-hero-navy flex flex-col justify-between p-8 text-white md:col-span-5">
+        <div className="bg-hero-navy flex flex-col justify-between p-6 text-white sm:p-8 md:col-span-5">
           <div>
             <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-400/30 bg-indigo-500/20 px-3 py-1 text-xs font-semibold text-indigo-200">
               <ShieldCheck className="h-3.5 w-3.5" />
@@ -81,7 +81,7 @@ export default function LoginPage() {
         </div>
 
         {/* Form Panel */}
-        <div className="p-8 md:col-span-7">
+        <div className="p-6 sm:p-8 md:col-span-7">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-50 text-brand-700">
               <LogIn className="h-5 w-5" />

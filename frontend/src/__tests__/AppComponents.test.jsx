@@ -8,6 +8,9 @@ import EventSeatMap from "../components/selectors/EventSeatMap";
 import ComputeClusterSelector from "../components/selectors/ComputeClusterSelector";
 import EvStationSelector from "../components/selectors/EvStationSelector";
 import ParkingLayoutSelector from "../components/selectors/ParkingLayoutSelector";
+import DomainFilmstripCarousel from "../components/DomainFilmstripCarousel";
+import AmbientBackground from "../components/AmbientBackground";
+import VerifyEmailPage from "../pages/VerifyEmailPage";
 import MainLayout from "../layouts/MainLayout";
 import UserDashboardPage from "../pages/UserDashboardPage";
 import ProviderDashboardPage from "../pages/ProviderDashboardPage";
@@ -657,5 +660,93 @@ describe("Navigation and Dashboard Recommendation UI", () => {
     );
     expect(screen.getByText("Bike Only")).toBeInTheDocument();
     expect(screen.queryByText(/^Car$/)).not.toBeInTheDocument();
+  });
+
+  it("renders ThreeUI-inspired DomainFilmstripCarousel with all 6 domains and AmbientBackground", () => {
+    const mockDomains = [
+      { id: "d1", slug: "event_booking", name: "Event Booking", active_resource_count: 3, default_hold_ttl_seconds: 120 },
+      { id: "d2", slug: "ai_gpu_compute", name: "AI & GPU Compute", active_resource_count: 2, default_hold_ttl_seconds: 120 },
+      { id: "d3", slug: "ev_charging", name: "EV Charging", active_resource_count: 1, default_hold_ttl_seconds: 120 },
+      { id: "d4", slug: "lab_equipment", name: "Research & Lab Equipment", active_resource_count: 1, default_hold_ttl_seconds: 120 },
+      { id: "d5", slug: "smart_parking", name: "Smart Parking", active_resource_count: 1, default_hold_ttl_seconds: 120 },
+      { id: "d6", slug: "warehouse_logistics", name: "Warehouse & Logistics", active_resource_count: 1, default_hold_ttl_seconds: 120 },
+    ];
+
+    render(
+      <MemoryRouter>
+        <AmbientBackground variant="hero" />
+        <DomainFilmstripCarousel domains={mockDomains} />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByRole("region", { name: /SeatSure Multi-Domain Filmstrip/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Next domain frame/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Previous domain frame/i })).toBeInTheDocument();
+    for (const dom of mockDomains) {
+      expect(screen.getAllByText(dom.name).length).toBeGreaterThanOrEqual(1);
+    }
+  });
+
+  it("toggles mobile hamburger navigation, reduces particles on compact screens, and renders 6 OTP boxes", async () => {
+    // 1. Mobile particle reduction (<768px vs 1440px)
+    const originalInnerWidth = window.innerWidth;
+    window.innerWidth = 1440;
+    const { container: desktopBg, unmount: unmountDesktop } = render(<AmbientBackground variant="hero" />);
+    const desktopParticles = desktopBg.querySelectorAll("span.rounded-full").length;
+    unmountDesktop();
+
+    window.innerWidth = 375;
+    const { container: mobileBg, unmount: unmountMobile } = render(<AmbientBackground variant="hero" />);
+    const mobileParticles = mobileBg.querySelectorAll("span.rounded-full").length;
+    unmountMobile();
+    window.innerWidth = originalInnerWidth;
+
+    expect(desktopParticles).toBe(10);
+    expect(mobileParticles).toBe(4);
+
+    // 2. Mobile hamburger menu toggle
+    render(
+      <ToastProvider>
+        <AuthContext.Provider
+          value={{
+            user: { full_name: "Mobile Tester", email: "m@example.com" },
+            canonicalRole: "consumer",
+            assignedRoles: ["CONSUMER", "PROVIDER"],
+            activeMode: "CONSUMER",
+            isDualRole: true,
+            hasConsumerRole: true,
+            hasProviderRole: true,
+            isAuthenticated: true,
+            isProvider: false,
+            isAdmin: false,
+            switchActiveMode: vi.fn(),
+            logout: vi.fn(),
+          }}
+        >
+          <MemoryRouter initialEntries={["/domains"]}>
+            <MainLayout />
+          </MemoryRouter>
+        </AuthContext.Provider>
+      </ToastProvider>
+    );
+
+    const toggleBtn = screen.getByRole("button", { name: /Toggle navigation menu/i });
+    expect(toggleBtn).toHaveAttribute("aria-expanded", "false");
+    toggleBtn.click();
+    expect(await screen.findByText(/Switch to Provider Console/i)).toBeInTheDocument();
+
+    // 3. VerifyEmailPage renders all 6 responsive OTP inputs
+    render(
+      <ToastProvider>
+        <AuthContext.Provider value={{ verifyEmail: vi.fn(), logout: vi.fn() }}>
+          <MemoryRouter>
+            <VerifyEmailPage />
+          </MemoryRouter>
+        </AuthContext.Provider>
+      </ToastProvider>
+    );
+    for (let i = 1; i <= 6; i++) {
+      expect(screen.getByLabelText(`OTP digit ${i}`)).toBeInTheDocument();
+    }
   });
 });

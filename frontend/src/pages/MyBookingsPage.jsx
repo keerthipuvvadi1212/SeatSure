@@ -23,7 +23,7 @@ import LoadingSpinner from "../components/LoadingSpinner";
 import EmptyState from "../components/EmptyState";
 import StatusBadge from "../components/StatusBadge";
 import HoldCountdownBadge from "../components/HoldCountdownBadge";
-import { PageTransition } from "../components/MotionPrimitives";
+import { ModalShell, PageTransition } from "../components/MotionPrimitives";
 
 export default function MyBookingsPage() {
   const toast = useToast();
@@ -257,13 +257,13 @@ export default function MyBookingsPage() {
         </button>
       </div>
 
-      <div className="mt-6 flex flex-wrap gap-2 border-b border-indigo-100 pb-3">
+      <div className="no-scrollbar mt-6 flex gap-2 overflow-x-auto border-b border-indigo-100 pb-3 sm:flex-wrap sm:overflow-visible">
         {tabs.map((tab) => (
           <button
             key={tab.key}
             type="button"
             onClick={() => setActiveTab(tab.key)}
-            className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+            className={`min-h-[40px] shrink-0 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
               activeTab === tab.key
                 ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-sm"
                 : "border border-slate-200 bg-white text-slate-600 hover:bg-indigo-50/50"
@@ -614,9 +614,9 @@ export default function MyBookingsPage() {
       )}
 
       {/* QR Smart Check-In Pass Modal */}
-      {qrItem && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-navy-950/60 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-sm rounded-2xl border border-indigo-200 bg-white p-6 text-center shadow-2xl">
+      <ModalShell isOpen={Boolean(qrItem)} onClose={() => setQrItem(null)} maxWidth="max-w-sm">
+        {qrItem && (
+          <div className="w-full rounded-2xl border border-indigo-200 bg-white/95 p-5 text-center shadow-2xl backdrop-blur-xl sm:p-6">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold uppercase tracking-wider text-indigo-600">
                 SeatSure Smart Pass
@@ -645,13 +645,13 @@ export default function MyBookingsPage() {
               Present this QR code to the provider for single-use cryptographic check-in verification.
             </p>
           </div>
-        </div>
-      )}
+        )}
+      </ModalShell>
 
       {/* Reschedule Modal */}
-      {reschedItem && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-navy-950/60 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
+      <ModalShell isOpen={Boolean(reschedItem)} onClose={() => setReschedItem(null)} maxWidth="max-w-md">
+        {reschedItem && (
+          <div className="w-full rounded-2xl border border-indigo-100 bg-white/95 p-5 shadow-2xl backdrop-blur-xl sm:p-6">
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-bold text-navy-900">Reschedule Reservation</h3>
               <button
@@ -691,14 +691,14 @@ export default function MyBookingsPage() {
               <button
                 type="submit"
                 disabled={busyId === reschedItem.id}
-                className="w-full rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 py-2.5 text-sm font-semibold text-white hover:from-indigo-700 hover:to-violet-700"
+                className="btn-futuristic w-full rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 py-2.5 text-sm font-semibold text-white hover:from-indigo-700 hover:to-violet-700"
               >
                 {busyId === reschedItem.id ? "Checking Slot..." : "Confirm Reschedule"}
               </button>
             </form>
           </div>
-        </div>
-      )}
+        )}
+      </ModalShell>
     </PageTransition>
   );
 }

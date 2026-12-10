@@ -145,8 +145,8 @@ export default function VerifyEmailPage() {
   };
 
   return (
-    <PageTransition className="mx-auto max-w-md px-4 py-12 sm:py-16">
-      <div className="glass-card p-8">
+    <PageTransition className="mx-auto max-w-md px-3 py-10 sm:px-4 sm:py-16">
+      <div className="glow-border-card glass-card p-5 sm:p-8">
         <div className="flex items-center gap-3">
           <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br from-brand-600 to-violet-600 text-white shadow-sm">
             <MailCheck className="h-5 w-5" />
@@ -202,7 +202,7 @@ export default function VerifyEmailPage() {
 
           <div>
             <label className="block text-sm font-medium text-navy-900">6-Digit OTP Code</label>
-            <div className="mt-2 grid grid-cols-6 gap-2">
+            <div className="mt-2 grid grid-cols-6 gap-1.5 sm:gap-2">
               {digits.map((digit, idx) => (
                 <input
                   key={idx}
@@ -216,7 +216,7 @@ export default function VerifyEmailPage() {
                   onChange={(e) => handleDigitChange(idx, e.target.value)}
                   onKeyDown={(e) => handleKeyDown(idx, e)}
                   aria-label={`OTP digit ${idx + 1}`}
-                  className="h-12 rounded-xl border border-indigo-200 bg-white text-center font-mono text-lg font-extrabold text-navy-900 transition-all focus:scale-105 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-200"
+                  className="h-11 w-full min-w-0 rounded-xl border border-indigo-200 bg-white text-center font-mono text-base font-extrabold text-navy-900 transition-all focus:scale-105 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-200 sm:h-12 sm:text-lg"
                 />
               ))}
             </div>
@@ -232,7 +232,7 @@ export default function VerifyEmailPage() {
           </button>
         </form>
 
-        <div className="mt-6 flex items-center justify-between border-t border-slate-100 pt-4 text-xs">
+        <div className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-4 text-xs">
           <button
             type="button"
             disabled={cooldown > 0 || resending}

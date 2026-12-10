@@ -4,12 +4,13 @@ import { ArrowLeftRight, Briefcase, CheckCircle2, ShieldCheck, UserCheck, X } fr
 import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
 import { extractErrorMessage } from "../utils/formatters";
+import { ModalShell } from "./MotionPrimitives";
 
 export default function RoleSettingsModal({ isOpen, onClose }) {
   const {
     user,
-    assignedRoles,
-    activeMode,
+    assignedRoles = [],
+    activeMode = "CONSUMER",
     isDualRole,
     hasConsumerRole,
     hasProviderRole,
@@ -24,7 +25,7 @@ export default function RoleSettingsModal({ isOpen, onClose }) {
   const [providerType, setProviderType] = useState(user?.provider?.provider_type || "general");
   const [busy, setBusy] = useState(false);
 
-  if (!isOpen || !user) return null;
+  if (!user) return null;
 
   const missingRole = !hasProviderRole ? "PROVIDER" : !hasConsumerRole ? "CONSUMER" : null;
 
@@ -65,8 +66,8 @@ export default function RoleSettingsModal({ isOpen, onClose }) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-navy-950/50 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-lg rounded-2xl border border-indigo-100 bg-white p-6 shadow-2xl">
+    <ModalShell isOpen={isOpen} onClose={onClose} maxWidth="max-w-lg">
+      <div className="w-full rounded-2xl border border-indigo-100 bg-white/95 p-5 shadow-2xl backdrop-blur-xl sm:p-6">
         <div className="flex items-start justify-between gap-3">
           <div>
             <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-700">
@@ -91,7 +92,7 @@ export default function RoleSettingsModal({ isOpen, onClose }) {
             <div>
               <p className="font-semibold text-slate-500">Assigned Roles</p>
               <div className="mt-1.5 flex flex-wrap gap-1.5">
-                {assignedRoles.map((r) => (
+                {(assignedRoles || []).map((r) => (
                   <span
                     key={r}
                     className="inline-flex items-center gap-1 rounded-full bg-navy-900 px-2.5 py-0.5 text-[11px] font-semibold text-white"
@@ -120,7 +121,7 @@ export default function RoleSettingsModal({ isOpen, onClose }) {
             <p className="mt-1 text-xs text-slate-600">
               Your dual-role preference persists across page refreshes and future logins.
             </p>
-            <div className="mt-3 grid grid-cols-2 gap-2.5">
+            <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
               <button
                 type="button"
                 disabled={busy}
@@ -213,6 +214,6 @@ export default function RoleSettingsModal({ isOpen, onClose }) {
           </form>
         )}
       </div>
-    </div>
+    </ModalShell>
   );
 }

@@ -201,7 +201,7 @@ export default function UserDashboardPage() {
       </FadeSlideUp>
 
       {/* KPIs */}
-      <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="mt-6 grid grid-cols-1 gap-3.5 xs:grid-cols-2 sm:gap-4 lg:grid-cols-4">
         <HoverLiftCard className="glass-card rounded-2xl p-5 shadow-sm">
           <div className="flex items-center justify-between text-xs font-semibold uppercase text-slate-500">
             <span>Confirmed Reservations</span>

@@ -58,7 +58,7 @@ export default function ComputeClusterSelector({
           </span>
         </div>
 
-        <div className="mt-3 grid grid-cols-4 gap-2 sm:grid-cols-8">
+        <div className="mt-3 grid grid-cols-2 gap-2 xs:grid-cols-4 md:grid-cols-8">
           {Array.from({ length: Math.min(maxGpus, 16) }, (_, idx) => {
             const nodeNum = idx + 1;
             const isFree = nodeNum <= availGpus;

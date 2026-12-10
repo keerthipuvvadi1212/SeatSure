@@ -6,8 +6,8 @@ import { resourceService } from "../services/resourceService";
 import { useToast } from "../context/ToastContext";
 import { extractErrorMessage } from "../utils/formatters";
 import ResourceCard from "../components/ResourceCard";
-import LoadingSpinner from "../components/LoadingSpinner";
 import EmptyState from "../components/EmptyState";
+import { PageTransition, SkeletonGrid } from "../components/MotionPrimitives";
 
 export default function ResourcesPage() {
   const toast = useToast();
@@ -71,7 +71,7 @@ export default function ResourcesPage() {
   };
 
   return (
-    <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+    <PageTransition className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
           <h1 className="text-2xl font-bold text-navy-900 sm:text-3xl">Resource Directory</h1>
@@ -83,7 +83,7 @@ export default function ResourcesPage() {
           type="button"
           onClick={() => fetchResources(true)}
           disabled={refreshing}
-          className="inline-flex items-center gap-2 self-start rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-navy-900 shadow-sm hover:bg-slate-50"
+          className="inline-flex min-h-[42px] items-center gap-2 self-start rounded-xl border border-indigo-200 bg-white/90 px-4 py-2 text-sm font-semibold text-navy-900 shadow-sm backdrop-blur hover:bg-indigo-50/70 transition"
         >
           <RefreshCw className={`h-4 w-4 text-brand-600 ${refreshing ? "animate-spin" : ""}`} />
           Refresh Availability
@@ -91,7 +91,7 @@ export default function ResourcesPage() {
       </div>
 
       {/* Domain Pills */}
-      <div className="mt-6 flex flex-wrap gap-2">
+      <div className="no-scrollbar mt-6 flex gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible">
         <button
           type="button"
           onClick={() => handleDomainSelect("")}
@@ -120,7 +120,7 @@ export default function ResourcesPage() {
       </div>
 
       {/* Search & Location Filter */}
-      <div className="mt-4 grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:grid-cols-2">
+      <div className="glass-card mt-4 grid gap-3 rounded-2xl p-4 shadow-sm sm:grid-cols-2">
         <div className="relative">
           <Search className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-slate-400" />
           <input
@@ -145,7 +145,7 @@ export default function ResourcesPage() {
 
       <div className="mt-8">
         {loading ? (
-          <LoadingSpinner label="Loading multi-domain resources..." />
+          <SkeletonGrid count={6} />
         ) : resources.length === 0 ? (
           <EmptyState
             icon={Layers}
@@ -159,13 +159,13 @@ export default function ResourcesPage() {
             }}
           />
         ) : (
-          <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+          <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
             {resources.map((res) => (
               <ResourceCard key={res.id} resource={res} />
             ))}
           </div>
         )}
       </div>
-    </div>
+    </PageTransition>
   );
 }

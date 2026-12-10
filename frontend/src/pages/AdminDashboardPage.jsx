@@ -156,7 +156,8 @@ export default function AdminDashboardPage() {
       </div>
 
       {/* KPIs */}
-      <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      {/* KPIs */}
+      <div className="mt-6 grid grid-cols-1 gap-3.5 xs:grid-cols-2 sm:gap-4 lg:grid-cols-4">
         <HoverLiftCard className="glass-card rounded-2xl p-5 shadow-sm">
           <div className="flex items-center justify-between text-xs font-semibold uppercase text-slate-500">
             <span>Users</span>
@@ -202,13 +203,13 @@ export default function AdminDashboardPage() {
       </div>
 
       {/* Tabs */}
-      <div className="mt-7 flex flex-wrap gap-2 border-b border-indigo-100 pb-3">
+      <div className="no-scrollbar mt-7 flex gap-2 overflow-x-auto border-b border-indigo-100 pb-3 sm:flex-wrap sm:overflow-visible">
         {tabs.map((t) => (
           <button
             key={t.key}
             type="button"
             onClick={() => setTab(t.key)}
-            className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+            className={`min-h-[40px] shrink-0 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
               tab === t.key
                 ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-sm"
                 : "border border-slate-200 bg-white text-slate-600 hover:bg-indigo-50/40"

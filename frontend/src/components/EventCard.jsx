@@ -10,7 +10,7 @@ export default function EventCard({ event }) {
   const isLow = available > 0 && available <= Math.max(5, Math.ceil(capacity * 0.15));
 
   return (
-    <article className="group flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-brand-300 hover:shadow-md">
+    <article className="glow-border-card glass-card group flex flex-col justify-between rounded-2xl p-5 shadow-sm transition-all duration-200 hover:-translate-y-1 hover:border-brand-300 hover:shadow-glass-hover">
       <div>
         <div className="flex items-start justify-between gap-3">
           <span

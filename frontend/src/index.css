@@ -5,16 +5,24 @@
 @layer base {
   html {
     scroll-behavior: smooth;
+    -webkit-text-size-adjust: 100%;
   }
 
   body {
-    @apply text-navy-900 font-sans overflow-x-hidden;
-    background-color: #f4f6ff;
+    @apply text-navy-900 font-sans overflow-x-hidden antialiased;
+    background-color: #f3f5ff;
     background-image:
-      radial-gradient(at 0% 0%, rgba(99, 102, 241, 0.11) 0px, transparent 48%),
-      radial-gradient(at 100% 0%, rgba(139, 92, 246, 0.10) 0px, transparent 44%),
-      radial-gradient(at 50% 100%, rgba(59, 130, 246, 0.08) 0px, transparent 52%);
+      radial-gradient(at 0% 0%, rgba(99, 102, 241, 0.13) 0px, transparent 48%),
+      radial-gradient(at 100% 0%, rgba(139, 92, 246, 0.12) 0px, transparent 45%),
+      radial-gradient(at 50% 100%, rgba(56, 189, 248, 0.08) 0px, transparent 54%);
     background-attachment: fixed;
+  }
+
+  /* Ensure touch-friendly input sizing & prevent horizontal blowout inside flex/grid */
+  input,
+  select,
+  textarea {
+    max-width: 100%;
   }
 }
 
@@ -24,9 +32,20 @@
 }
 
 .bg-hero-navy {
-  background: radial-gradient(circle at 18% 20%, rgba(99, 102, 241, 0.32), transparent 45%),
-    radial-gradient(circle at 82% 18%, rgba(124, 58, 237, 0.25), transparent 42%),
-    linear-gradient(135deg, #070b19 0%, #0f172a 48%, #1e1b4b 100%);
+  background:
+    radial-gradient(circle at 16% 18%, rgba(99, 102, 241, 0.36), transparent 46%),
+    radial-gradient(circle at 84% 16%, rgba(139, 92, 246, 0.30), transparent 44%),
+    radial-gradient(circle at 52% 92%, rgba(56, 189, 248, 0.20), transparent 48%),
+    linear-gradient(135deg, #050816 0%, #0b122b 45%, #1a1746 78%, #0f172a 100%);
+  background-size: 140% 140%;
+  animation: heroGradientDrift 18s ease-in-out infinite alternate;
+}
+
+.bg-tech-grid {
+  background-image:
+    linear-gradient(to right, rgba(129, 140, 248, 0.09) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(129, 140, 248, 0.09) 1px, transparent 1px);
+  background-size: 44px 44px;
 }
 
 .glass-card {
@@ -34,7 +53,147 @@
 }
 
 .glass-dark {
-  @apply rounded-2xl border border-indigo-400/20 bg-navy-900/75 backdrop-blur-md shadow-glow;
+  @apply rounded-2xl border border-indigo-400/25 bg-navy-950/70 backdrop-blur-xl shadow-glow;
+}
+
+.glow-border-card {
+  position: relative;
+}
+
+.glow-border-card::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(125deg, rgba(99, 102, 241, 0.55), rgba(56, 189, 248, 0.35), rgba(167, 139, 250, 0.55));
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  opacity: 0.72;
+  transition: opacity 220ms ease;
+}
+
+.glow-border-card:hover::before {
+  opacity: 1;
+}
+
+.btn-futuristic {
+  @apply relative overflow-hidden transition-all duration-200 active:scale-[0.98];
+}
+
+.btn-futuristic::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: -120%;
+  width: 60%;
+  height: 100%;
+  background: linear-gradient(110deg, transparent, rgba(255, 255, 255, 0.25), transparent);
+  transform: skewX(-18deg);
+  transition: left 550ms ease;
+  pointer-events: none;
+}
+
+.btn-futuristic:hover::after {
+  left: 150%;
+}
+
+/* ThreeUI-inspired Filmstrip track */
+.filmstrip-viewport {
+  mask-image: linear-gradient(to right, transparent 0%, #000 7%, #000 93%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 7%, #000 93%, transparent 100%);
+}
+
+@media (max-width: 767px) {
+  .filmstrip-viewport {
+    mask-image: none;
+    -webkit-mask-image: none;
+  }
+}
+
+.filmstrip-track {
+  display: flex;
+  width: max-content;
+  will-change: transform;
+  animation: filmstripScroll 44s linear infinite;
+}
+
+.filmstrip-track:hover,
+.filmstrip-track:focus-within,
+.filmstrip-track.is-paused {
+  animation-play-state: paused;
+}
+
+.filmstrip-perforations {
+  background-image: repeating-linear-gradient(
+    to right,
+    rgba(165, 180, 252, 0.32) 0px,
+    rgba(165, 180, 252, 0.32) 12px,
+    transparent 12px,
+    transparent 26px
+  );
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@keyframes heroGradientDrift {
+  0% {
+    background-position: 0% 50%;
+  }
+  100% {
+    background-position: 100% 50%;
+  }
+}
+
+@keyframes orbDriftSlow {
+  0%,
+  100% {
+    transform: translate3d(0px, 0px, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(18px, -16px, 0) scale(1.06);
+  }
+}
+
+@keyframes particleFloat {
+  0%,
+  100% {
+    transform: translate3d(0px, 0px, 0);
+    opacity: 0.35;
+  }
+  50% {
+    transform: translate3d(8px, -22px, 0);
+    opacity: 0.85;
+  }
+}
+
+@keyframes geoSpinSlow {
+  0% {
+    transform: rotate(0deg) scale(1);
+  }
+  50% {
+    transform: rotate(180deg) scale(1.04);
+  }
+  100% {
+    transform: rotate(360deg) scale(1);
+  }
+}
+
+@keyframes filmstripScroll {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
 }
 
 @keyframes subtleFloat {
@@ -51,11 +210,41 @@
   animation: subtleFloat 7s ease-in-out infinite;
 }
 
+.animate-orb-slow {
+  animation: orbDriftSlow 14s ease-in-out infinite;
+}
+
+.animate-geo-spin {
+  animation: geoSpinSlow 36s linear infinite;
+}
+
+.animate-particle-float {
+  animation: particleFloat var(--p-dur, 9s) ease-in-out infinite;
+  animation-delay: var(--p-delay, 0s);
+}
+
+@media (max-width: 767px) {
+  .bg-hero-navy {
+    animation: none;
+  }
+  .animate-geo-spin {
+    animation-duration: 56s;
+  }
+  .filmstrip-track {
+    animation: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
   }
-  .animate-subtle-float {
+  .bg-hero-navy,
+  .filmstrip-track,
+  .animate-subtle-float,
+  .animate-orb-slow,
+  .animate-geo-spin,
+  .animate-particle-float {
     animation: none !important;
   }
   *,

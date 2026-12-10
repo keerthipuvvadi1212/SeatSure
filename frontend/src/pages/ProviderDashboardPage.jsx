@@ -31,7 +31,7 @@ import LoadingSpinner from "../components/LoadingSpinner";
 import EmptyState from "../components/EmptyState";
 import StatusBadge from "../components/StatusBadge";
 import RoleSettingsModal from "../components/RoleSettingsModal";
-import { AnimatedNumber, HoverLiftCard, PageTransition } from "../components/MotionPrimitives";
+import { AnimatedNumber, HoverLiftCard, ModalShell, PageTransition } from "../components/MotionPrimitives";
 
 export default function ProviderDashboardPage() {
   const { user, isDualRole, hasConsumerRole, isAdmin, switchActiveMode } = useAuth();
@@ -310,7 +310,7 @@ export default function ProviderDashboardPage() {
       </div>
 
       {/* KPIs */}
-      <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="mt-6 grid grid-cols-1 gap-3.5 xs:grid-cols-2 sm:gap-4 lg:grid-cols-4">
         <HoverLiftCard className="glass-card rounded-2xl p-5 shadow-sm">
           <div className="flex items-center justify-between text-xs font-semibold uppercase text-slate-500">
             <span>My Resources</span>
@@ -354,7 +354,7 @@ export default function ProviderDashboardPage() {
       </div>
 
       {/* Tabs */}
-      <div className="mt-7 flex flex-wrap gap-2 border-b border-indigo-100 pb-3">
+      <div className="no-scrollbar mt-7 flex gap-2 overflow-x-auto border-b border-indigo-100 pb-3 sm:flex-wrap sm:overflow-visible">
         {[
           { key: "resources", label: `My Resources (${resources.length})` },
           { key: "reservations", label: `Incoming Reservations (${reservations.length})` },
@@ -365,7 +365,7 @@ export default function ProviderDashboardPage() {
             key={item.key}
             type="button"
             onClick={() => setTab(item.key)}
-            className={`rounded-lg px-4 py-2 text-xs font-semibold transition ${
+            className={`min-h-[40px] shrink-0 rounded-xl px-4 py-2 text-xs font-semibold transition ${
               tab === item.key
                 ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-sm"
                 : "border border-slate-200 bg-white text-slate-600 hover:bg-indigo-50/40"
@@ -755,9 +755,9 @@ export default function ProviderDashboardPage() {
         </div>
       )}
 
-      {editingRes && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-navy-950/50 p-4 backdrop-blur-sm">
-          <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-indigo-100 bg-white p-6 shadow-2xl">
+      <ModalShell isOpen={Boolean(editingRes)} onClose={() => setEditingRes(null)} maxWidth="max-w-xl">
+        {editingRes && (
+          <div className="w-full rounded-2xl border border-indigo-100 bg-white/95 p-5 shadow-2xl backdrop-blur-xl sm:p-6">
             <div className="flex items-start justify-between">
               <div>
                 <h2 className="text-lg font-bold text-navy-900">Edit Resource & Availability</h2>
@@ -916,12 +916,18 @@ export default function ProviderDashboardPage() {
               </div>
             </form>
           </div>
-        </div>
-      )}
+        )}
+      </ModalShell>
 
-      {deleteTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-navy-950/50 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-2xl border border-rose-200 bg-white p-6 shadow-2xl">
+      <ModalShell
+        isOpen={Boolean(deleteTarget)}
+        onClose={() => {
+          if (!deleting) setDeleteTarget(null);
+        }}
+        maxWidth="max-w-md"
+      >
+        {deleteTarget && (
+          <div className="w-full rounded-2xl border border-rose-200 bg-white/95 p-5 shadow-2xl backdrop-blur-xl sm:p-6">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h2 className="text-lg font-bold text-navy-900">Delete Resource</h2>
@@ -966,8 +972,8 @@ export default function ProviderDashboardPage() {
               </button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </ModalShell>
 
       <RoleSettingsModal isOpen={roleModalOpen} onClose={() => setRoleModalOpen(false)} />
     </PageTransition>

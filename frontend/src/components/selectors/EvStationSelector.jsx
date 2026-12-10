@@ -100,14 +100,14 @@ export default function EvStationSelector({
           <label className="flex items-center gap-1 text-xs font-semibold text-navy-900">
             <BatteryCharging className="h-3.5 w-3.5 text-indigo-600" /> Duration (mins)
           </label>
-          <div className="mt-1 flex flex-wrap gap-1">
+          <div className="mt-1 flex flex-wrap gap-1.5">
             {DURATION_PRESETS.map((m) => (
               <button
                 key={m}
                 type="button"
                 disabled={disabled}
                 onClick={() => setDurationMins(m)}
-                className={`rounded-lg border px-2 py-1.5 text-xs font-semibold transition ${
+                className={`min-h-[36px] rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
                   Number(durationMins) === m
                     ? "border-indigo-600 bg-indigo-600 text-white"
                     : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"

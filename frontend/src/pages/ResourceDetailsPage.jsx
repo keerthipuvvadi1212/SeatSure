@@ -29,7 +29,7 @@ import EvStationSelector from "../components/selectors/EvStationSelector";
 import LabEquipmentSelector from "../components/selectors/LabEquipmentSelector";
 import ParkingLayoutSelector from "../components/selectors/ParkingLayoutSelector";
 import WarehouseDockSelector from "../components/selectors/WarehouseDockSelector";
-import { FadeSlideUp, PageTransition } from "../components/MotionPrimitives";
+import { FadeSlideUp, ModalShell, PageTransition } from "../components/MotionPrimitives";
 
 function defaultFutureLocal(hoursAhead = 2) {
   const dt = new Date(Date.now() + hoursAhead * 3600 * 1000);
@@ -712,7 +712,7 @@ export default function ResourceDetailsPage() {
 
         {/* Reservation Action Column */}
         <div className="lg:col-span-5">
-          <div className="sticky top-24 space-y-5">
+          <div className="space-y-5 lg:sticky lg:top-24">
             {activeHold && (
               <div className="rounded-2xl border-2 border-amber-300 bg-amber-50/85 p-6 shadow-md backdrop-blur">
                 <div className="flex items-center justify-between gap-2">
@@ -862,7 +862,7 @@ export default function ResourceDetailsPage() {
 
               {/* Smart Waitlist Fallback */}
               <div className="mt-5 border-t border-slate-100 pt-4">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
                   <div>
                     <p className="text-xs font-semibold text-navy-900">Need backup availability?</p>
                     <p className="text-[11px] text-slate-500">
@@ -886,9 +886,9 @@ export default function ResourceDetailsPage() {
       </div>
 
       {/* Group Reservation Modal */}
-      {showGroupModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-navy-950/60 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
+      <ModalShell isOpen={showGroupModal} onClose={() => setShowGroupModal(false)} maxWidth="max-w-md">
+        {showGroupModal && (
+          <div className="w-full rounded-2xl border border-indigo-100 bg-white/95 p-5 shadow-2xl backdrop-blur-xl sm:p-6">
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-bold text-navy-900">Create Group Reservation</h3>
               <button
@@ -941,14 +941,14 @@ export default function ResourceDetailsPage() {
               <button
                 type="submit"
                 disabled={creatingGroup}
-                className="w-full rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 py-2.5 text-sm font-semibold text-white hover:from-indigo-700 hover:to-violet-700 disabled:opacity-60"
+                className="btn-futuristic w-full rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 py-2.5 text-sm font-semibold text-white hover:from-indigo-700 hover:to-violet-700 disabled:opacity-60"
               >
                 {creatingGroup ? "Creating Group Hold..." : "Lock Group & Send Invites"}
               </button>
             </form>
           </div>
-        </div>
-      )}
+        )}
+      </ModalShell>
     </PageTransition>
   );
 }

@@ -99,24 +99,24 @@ export default function EventSeatMap({
   return (
     <div className="space-y-4">
       {/* Real-time Availability Summary Cards */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-3">
         <div className="rounded-xl border border-slate-200 bg-slate-50/90 p-3">
           <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Total Seats</p>
-          <p className="mt-1 text-2xl font-extrabold text-navy-900">{seatCounts.total_seats}</p>
+          <p className="mt-1 text-xl font-extrabold text-navy-900 sm:text-2xl">{seatCounts.total_seats}</p>
         </div>
         <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 p-3">
           <p className="text-[11px] font-semibold uppercase tracking-wide text-emerald-700">Available</p>
-          <p className="mt-1 text-2xl font-extrabold text-emerald-700">{seatCounts.available_seats}</p>
+          <p className="mt-1 text-xl font-extrabold text-emerald-700 sm:text-2xl">{seatCounts.available_seats}</p>
           <p className="text-[10px] font-medium text-emerald-800/80">Remaining for hold</p>
         </div>
         <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-3">
           <p className="text-[11px] font-semibold uppercase tracking-wide text-amber-800">Temporarily Held</p>
-          <p className="mt-1 text-2xl font-extrabold text-amber-700">{seatCounts.held_seats}</p>
+          <p className="mt-1 text-xl font-extrabold text-amber-700 sm:text-2xl">{seatCounts.held_seats}</p>
           <p className="text-[10px] font-medium text-amber-800/80">120s active holds</p>
         </div>
         <div className="rounded-xl border border-rose-200 bg-rose-50/80 p-3">
           <p className="text-[11px] font-semibold uppercase tracking-wide text-rose-700">Booked</p>
-          <p className="mt-1 text-2xl font-extrabold text-rose-700">{seatCounts.booked_seats}</p>
+          <p className="mt-1 text-xl font-extrabold text-rose-700 sm:text-2xl">{seatCounts.booked_seats}</p>
           <p className="text-[10px] font-medium text-rose-800/80">Confirmed seats</p>
         </div>
       </div>
@@ -187,7 +187,7 @@ export default function EventSeatMap({
       </div>
 
       {/* Seat grid */}
-      <div className="max-h-72 overflow-auto rounded-xl border border-slate-200 bg-white p-3">
+      <div className="max-h-80 max-w-full overflow-auto rounded-xl border border-slate-200 bg-white p-2.5 sm:p-3">
         <div className="inline-block min-w-full space-y-2">
           {rows.map(([rowLabel, rowSeats]) => (
             <div key={rowLabel} className="flex items-center gap-2">

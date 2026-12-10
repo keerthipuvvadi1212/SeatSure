@@ -4,8 +4,8 @@ import { eventService } from "../services/eventService";
 import { useToast } from "../context/ToastContext";
 import { extractErrorMessage } from "../utils/formatters";
 import EventCard from "../components/EventCard";
-import LoadingSpinner from "../components/LoadingSpinner";
 import EmptyState from "../components/EmptyState";
+import { PageTransition, SkeletonGrid } from "../components/MotionPrimitives";
 
 export default function EventsPage() {
   const toast = useToast();
@@ -67,7 +67,7 @@ export default function EventsPage() {
   };
 
   return (
-    <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+    <PageTransition className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
           <h1 className="text-2xl font-bold text-navy-900 sm:text-3xl">Explore Events</h1>
@@ -88,7 +88,7 @@ export default function EventsPage() {
       </div>
 
       {/* Filters Bar */}
-      <div className="mt-6 grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm md:grid-cols-12">
+      <div className="glass-card mt-6 grid gap-3 rounded-2xl p-4 shadow-sm md:grid-cols-12">
         <div className="relative md:col-span-4">
           <Search className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-slate-400" />
           <input
@@ -138,7 +138,7 @@ export default function EventsPage() {
       {/* Results */}
       <div className="mt-8">
         {loading ? (
-          <LoadingSpinner label="Fetching live events..." />
+          <SkeletonGrid count={6} />
         ) : events.length === 0 ? (
           <EmptyState
             icon={CalendarDays}
@@ -148,13 +148,13 @@ export default function EventsPage() {
             onAction={clearFilters}
           />
         ) : (
-          <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+          <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
             {events.map((event) => (
               <EventCard key={event.id} event={event} />
             ))}
           </div>
         )}
       </div>
-    </div>
+    </PageTransition>
   );
 }

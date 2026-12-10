@@ -44,7 +44,7 @@ export default function ResourceCard({ resource }) {
   const Icon = meta.icon;
 
   return (
-    <article className="group flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-brand-300 hover:shadow-md">
+    <article className="glow-border-card glass-card group flex flex-col justify-between rounded-2xl p-5 shadow-sm transition-all duration-200 hover:-translate-y-1 hover:border-brand-300 hover:shadow-glass-hover">
       <div>
         <div className="flex items-center justify-between gap-2">
           <span

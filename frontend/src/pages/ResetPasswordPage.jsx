@@ -51,8 +51,8 @@ export default function ResetPasswordPage() {
   };
 
   return (
-    <PageTransition className="mx-auto max-w-md px-4 py-14 sm:py-20">
-      <div className="glass-card p-8">
+    <PageTransition className="mx-auto max-w-md px-3 py-10 sm:px-4 sm:py-20">
+      <div className="glow-border-card glass-card p-6 sm:p-8">
         <div className="flex items-center gap-3">
           <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br from-brand-600 to-violet-600 text-white">
             <Lock className="h-5 w-5" />
