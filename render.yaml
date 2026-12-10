@@ -9,10 +9,12 @@ services:
     name: seatsure-api
     runtime: python
     rootDir: backend
-    buildCommand: pip install -r requirements.txt && flask --app run.py db upgrade
+    buildCommand: pip install -r requirements.txt && flask --app run.py db upgrade && flask --app run.py seed
     startCommand: gunicorn --bind 0.0.0.0:$PORT --workers 2 --threads 8 --timeout 60 run:app
     healthCheckPath: /api/health
     envVars:
+      - key: PYTHON_VERSION
+        value: "3.13.5"
       - key: FLASK_ENV
         value: production
       - key: FLASK_APP
