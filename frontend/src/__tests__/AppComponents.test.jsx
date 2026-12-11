@@ -1,6 +1,8 @@
+import axios from "axios";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
+import { resolveApiBaseUrl } from "../services/api";
 import EventCard from "../components/EventCard";
 import ResourceCard from "../components/ResourceCard";
 import NotFoundPage from "../pages/NotFoundPage";
@@ -748,5 +750,33 @@ describe("Navigation and Dashboard Recommendation UI", () => {
     for (let i = 1; i <= 6; i++) {
       expect(screen.getByLabelText(`OTP digit ${i}`)).toBeInTheDocument();
     }
+  });
+
+  it("preserves and normalizes /api base URL for Axios login and API requests", () => {
+    expect(resolveApiBaseUrl("https://seatsure-wve2.onrender.com/api")).toBe(
+      "https://seatsure-wve2.onrender.com/api"
+    );
+    expect(resolveApiBaseUrl("https://seatsure-wve2.onrender.com/api/")).toBe(
+      "https://seatsure-wve2.onrender.com/api"
+    );
+    expect(resolveApiBaseUrl("https://seatsure-wve2.onrender.com")).toBe(
+      "https://seatsure-wve2.onrender.com/api"
+    );
+    expect(resolveApiBaseUrl("")).toBe("http://localhost:5000/api");
+    expect(resolveApiBaseUrl(undefined)).toBe("http://localhost:5000/api");
+
+    const clientWithApi = axios.create({
+      baseURL: resolveApiBaseUrl("https://seatsure-wve2.onrender.com/api"),
+    });
+    expect(clientWithApi.getUri({ url: "/auth/login" })).toBe(
+      "https://seatsure-wve2.onrender.com/api/auth/login"
+    );
+
+    const clientWithoutApi = axios.create({
+      baseURL: resolveApiBaseUrl("https://seatsure-wve2.onrender.com"),
+    });
+    expect(clientWithoutApi.getUri({ url: "/auth/login" })).toBe(
+      "https://seatsure-wve2.onrender.com/api/auth/login"
+    );
   });
 });
