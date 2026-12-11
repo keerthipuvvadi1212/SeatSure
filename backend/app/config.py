@@ -2,6 +2,23 @@ import os
 from datetime import timedelta
 
 
+PRODUCTION_FRONTEND_ORIGIN = "https://seat-sure-jvd6.vercel.app"
+DEFAULT_DEV_CORS_ORIGINS = f"http://localhost:5173,{PRODUCTION_FRONTEND_ORIGIN}"
+
+
+def _parse_cors_origins(raw: str | None, *, include_production: bool = True) -> list[str]:
+    """Parse comma-separated CORS origins, rejecting wildcards and trailing slashes."""
+    origins: list[str] = []
+    if raw:
+        for item in raw.split(","):
+            cleaned = item.strip().rstrip("/")
+            if cleaned and cleaned != "*" and cleaned not in origins:
+                origins.append(cleaned)
+    if include_production and PRODUCTION_FRONTEND_ORIGIN not in origins:
+        origins.append(PRODUCTION_FRONTEND_ORIGIN)
+    return origins
+
+
 def _normalize_database_url(url: str | None) -> str | None:
     """Normalize postgres:// URLs from PaaS providers (e.g., Render) to psycopg3 driver."""
     if not url:
@@ -32,11 +49,7 @@ class BaseConfig:
     HOLD_TTL_SECONDS = int(os.getenv("HOLD_TTL_SECONDS", "120"))
     SWEEPER_INTERVAL_SECONDS = int(os.getenv("SWEEPER_INTERVAL_SECONDS", "10"))
     ENABLE_SWEEPER = os.getenv("ENABLE_SWEEPER", "true").lower() == "true"
-    CORS_ORIGINS = [
-        origin.strip()
-        for origin in os.getenv("CORS_ORIGINS", "http://localhost:5173").split(",")
-        if origin.strip()
-    ]
+    CORS_ORIGINS = _parse_cors_origins(os.getenv("CORS_ORIGINS", DEFAULT_DEV_CORS_ORIGINS))
     FRONTEND_BASE_URL = os.getenv("FRONTEND_BASE_URL", "http://localhost:5173").rstrip("/")
     RATELIMIT_ENABLED = os.getenv("RATELIMIT_ENABLED", "true").lower() == "true"
     RATELIMIT_STORAGE_URI = os.getenv("RATELIMIT_STORAGE_URI", "memory://")
@@ -94,6 +107,11 @@ class ProductionConfig(BaseConfig):
             raise RuntimeError("DATABASE_URL must be set in production")
         if self.SECRET_KEY.startswith("dev-insecure") or self.JWT_SECRET_KEY.startswith("dev-insecure"):
             raise RuntimeError("SECRET_KEY and JWT_SECRET_KEY must be configured in production")
+        self.CORS_ORIGINS = _parse_cors_origins(
+            os.getenv("CORS_ORIGINS", PRODUCTION_FRONTEND_ORIGIN),
+            include_production=True,
+        )
+        self.FRONTEND_BASE_URL = os.getenv("FRONTEND_BASE_URL", PRODUCTION_FRONTEND_ORIGIN).rstrip("/")
 
 
 CONFIG_MAP = {
