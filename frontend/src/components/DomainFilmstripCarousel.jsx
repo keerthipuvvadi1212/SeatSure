@@ -4,18 +4,18 @@ import { ArrowRight, ChevronLeft, ChevronRight, Clock, Pause, Play, Sparkles } f
 import { useReducedMotion } from "framer-motion";
 import { DOMAIN_META, getDomainMeta } from "../utils/domainMeta";
 
+export const CAROUSEL_DOMAIN_ORDER = [
+  "ai_gpu_compute",
+  "ev_charging",
+  "event_booking",
+  "lab_equipment",
+  "smart_parking",
+  "warehouse_logistics",
+];
+
 const DOMAIN_THEME = {
-  event_booking: {
-    code: "01",
-    gradient: "from-indigo-500/35 via-blue-600/20 to-navy-950",
-    ring: "border-indigo-400/40 hover:border-indigo-300/80",
-    glow: "shadow-[0_0_28px_-6px_rgba(99,102,241,0.55)]",
-    accentText: "text-indigo-300",
-    pillBg: "bg-indigo-500/20 text-indigo-200 border-indigo-400/30",
-    tagline: "Interactive seat maps, zone locks & 120s holds",
-  },
   ai_gpu_compute: {
-    code: "02",
+    code: "01",
     gradient: "from-violet-500/35 via-purple-600/20 to-navy-950",
     ring: "border-violet-400/40 hover:border-violet-300/80",
     glow: "shadow-[0_0_28px_-6px_rgba(139,92,246,0.55)]",
@@ -24,13 +24,22 @@ const DOMAIN_THEME = {
     tagline: "GPU clusters, VRAM, CPU, RAM & priority queues",
   },
   ev_charging: {
-    code: "03",
+    code: "02",
     gradient: "from-emerald-500/30 via-teal-600/20 to-navy-950",
     ring: "border-emerald-400/40 hover:border-emerald-300/80",
     glow: "shadow-[0_0_28px_-6px_rgba(16,185,129,0.5)]",
     accentText: "text-emerald-300",
     pillBg: "bg-emerald-500/20 text-emerald-200 border-emerald-400/30",
     tagline: "Real-time connector ports & overlap-free time slots",
+  },
+  event_booking: {
+    code: "03",
+    gradient: "from-indigo-500/35 via-blue-600/20 to-navy-950",
+    ring: "border-indigo-400/40 hover:border-indigo-300/80",
+    glow: "shadow-[0_0_28px_-6px_rgba(99,102,241,0.55)]",
+    accentText: "text-indigo-300",
+    pillBg: "bg-indigo-500/20 text-indigo-200 border-indigo-400/30",
+    tagline: "Interactive seat maps, zone locks & 120s holds",
   },
   lab_equipment: {
     code: "04",
@@ -61,16 +70,41 @@ const DOMAIN_THEME = {
   },
 };
 
-function FilmstripCard({ dom, isActive, onFocusCard }) {
+export function orderFilmstripDomains(domains = []) {
+  const source =
+    domains.length > 0
+      ? [...domains]
+      : Object.values(DOMAIN_META).map((m) => ({
+          id: m.slug,
+          slug: m.slug,
+          name: m.label,
+          description: DOMAIN_THEME[m.slug]?.tagline || m.strategyLabel,
+          active_resource_count: 0,
+          default_hold_ttl_seconds: 120,
+        }));
+
+  return source.sort((a, b) => {
+    const rankA = CAROUSEL_DOMAIN_ORDER.indexOf(a.slug);
+    const rankB = CAROUSEL_DOMAIN_ORDER.indexOf(b.slug);
+    const normA = rankA === -1 ? CAROUSEL_DOMAIN_ORDER.length : rankA;
+    const normB = rankB === -1 ? CAROUSEL_DOMAIN_ORDER.length : rankB;
+    return normA - normB;
+  });
+}
+
+function FilmstripCard({ dom, frameNumber, isActive, onFocusCard }) {
   const meta = getDomainMeta(dom.slug);
   const Icon = meta.icon;
   const theme = DOMAIN_THEME[dom.slug] || DOMAIN_THEME.event_booking;
+  const frameCode = String(frameNumber ?? Number(theme.code || 1)).padStart(2, "0");
 
   return (
     <Link
       to={`/resources?domain=${dom.slug}`}
       onMouseEnter={() => onFocusCard(dom.slug)}
       onFocus={() => onFocusCard(dom.slug)}
+      data-frame-number={frameCode}
+      data-domain-slug={dom.slug}
       className={`group relative flex w-[268px] shrink-0 snap-center flex-col justify-between overflow-hidden rounded-2xl border bg-gradient-to-br p-5 text-white transition-all duration-300 sm:w-[295px] md:w-[310px] ${
         theme.gradient
       } ${theme.ring} ${isActive ? `${theme.glow} md:-translate-y-1.5 md:scale-[1.02]` : "opacity-90 hover:opacity-100"}`}
@@ -84,7 +118,7 @@ function FilmstripCard({ dom, isActive, onFocusCard }) {
       <div>
         <div className="flex items-center justify-between gap-2">
           <span className="font-mono text-xs font-bold tracking-widest text-white/55">
-            FRAME {theme.code}
+            FRAME {frameCode}
           </span>
           <span
             className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${theme.pillBg}`}
@@ -125,20 +159,10 @@ function FilmstripCard({ dom, isActive, onFocusCard }) {
 export default function DomainFilmstripCarousel({ domains = [] }) {
   const reduced = useReducedMotion();
   const [paused, setPaused] = useState(false);
-  const [activeSlug, setActiveSlug] = useState("event_booking");
+  const [activeSlug, setActiveSlug] = useState(CAROUSEL_DOMAIN_ORDER[0]);
   const mobileRailRef = useRef(null);
 
-  const items =
-    domains.length > 0
-      ? domains
-      : Object.values(DOMAIN_META).map((m) => ({
-          id: m.slug,
-          slug: m.slug,
-          name: m.label,
-          description: DOMAIN_THEME[m.slug]?.tagline || m.strategyLabel,
-          active_resource_count: 0,
-          default_hold_ttl_seconds: 120,
-        }));
+  const items = orderFilmstripDomains(domains);
 
   const stepActive = (dir) => {
     const idx = items.findIndex((item) => item.slug === activeSlug);
@@ -212,10 +236,11 @@ export default function DomainFilmstripCarousel({ domains = [] }) {
           ref={mobileRailRef}
           className="no-scrollbar flex snap-x snap-mandatory gap-4 overflow-x-auto px-4 pb-2 md:hidden"
         >
-          {items.map((dom) => (
+          {items.map((dom, idx) => (
             <FilmstripCard
               key={dom.slug}
               dom={dom}
+              frameNumber={idx + 1}
               isActive={activeSlug === dom.slug}
               onFocusCard={setActiveSlug}
             />
@@ -229,6 +254,7 @@ export default function DomainFilmstripCarousel({ domains = [] }) {
               <FilmstripCard
                 key={`${dom.slug}-${idx}`}
                 dom={dom}
+                frameNumber={(idx % items.length) + 1}
                 isActive={activeSlug === dom.slug}
                 onFocusCard={setActiveSlug}
               />

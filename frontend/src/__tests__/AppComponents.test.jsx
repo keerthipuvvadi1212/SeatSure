@@ -687,6 +687,59 @@ describe("Navigation and Dashboard Recommendation UI", () => {
     for (const dom of mockDomains) {
       expect(screen.getAllByText(dom.name).length).toBeGreaterThanOrEqual(1);
     }
+
+    const expectedSequence = [
+      { frame: "01", slug: "ai_gpu_compute", title: "AI & GPU Compute" },
+      { frame: "02", slug: "ev_charging", title: "EV Charging" },
+      { frame: "03", slug: "event_booking", title: "Event Booking" },
+      { frame: "04", slug: "lab_equipment", title: "Research & Lab Equipment" },
+      { frame: "05", slug: "smart_parking", title: "Smart Parking" },
+      { frame: "06", slug: "warehouse_logistics", title: "Warehouse & Logistics" },
+    ];
+
+    // Mobile strip: exact 1 -> 2 -> 3 -> 4 -> 5 -> 6 order
+    const mobileCards = Array.from(
+      document.querySelectorAll(".md\\:hidden a[data-frame-number]")
+    );
+    expect(mobileCards).toHaveLength(6);
+    expect(
+      mobileCards.map((el) => ({
+        frame: el.getAttribute("data-frame-number"),
+        slug: el.getAttribute("data-domain-slug"),
+      }))
+    ).toEqual(expectedSequence.map(({ frame, slug }) => ({ frame, slug })));
+
+    // Desktop infinite-loop track: 6 primary frames + 6 cloned frames in identical 01..06 order
+    const desktopCards = Array.from(
+      document.querySelectorAll(".filmstrip-track a[data-frame-number]")
+    );
+    expect(desktopCards).toHaveLength(12);
+    expect(
+      desktopCards.map((el) => ({
+        frame: el.getAttribute("data-frame-number"),
+        slug: el.getAttribute("data-domain-slug"),
+        label: el.textContent.match(/FRAME \d{2}/)?.[0],
+      }))
+    ).toEqual(
+      [...expectedSequence, ...expectedSequence].map(({ frame, slug }) => ({
+        frame,
+        slug,
+        label: `FRAME ${frame}`,
+      }))
+    );
+
+    // Fallback when domains=[] still preserves 1..6 sequence
+    const { container: fallbackContainer } = render(
+      <MemoryRouter>
+        <DomainFilmstripCarousel domains={[]} />
+      </MemoryRouter>
+    );
+    const fallbackDesktopCards = Array.from(
+      fallbackContainer.querySelectorAll(".filmstrip-track a[data-frame-number]")
+    );
+    expect(fallbackDesktopCards.map((el) => el.getAttribute("data-domain-slug"))).toEqual(
+      [...expectedSequence, ...expectedSequence].map((item) => item.slug)
+    );
   });
 
   it("toggles mobile hamburger navigation, reduces particles on compact screens, and renders 6 OTP boxes", async () => {
