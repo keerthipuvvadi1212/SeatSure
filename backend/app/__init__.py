@@ -39,7 +39,7 @@ def create_app(config_name: str | None = None) -> Flask:
             r"/api/*": {
                 "origins": cors_origins,
                 "methods": ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-                "allow_headers": ["Content-Type", "Authorization"],
+                "allow_headers": ["Content-Type", "Authorization", "Idempotency-Key"],
                 "expose_headers": ["Content-Type", "Authorization"],
             }
         },

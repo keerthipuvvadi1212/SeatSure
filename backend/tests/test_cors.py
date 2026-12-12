@@ -53,6 +53,32 @@ def test_cors_preflight_and_methods_for_production_origin():
     assert "content-type" in allow_headers
     assert "authorization" in allow_headers
 
+    confirm_preflight = client.open(
+        "/api/reservations/holds/11111111-1111-1111-1111-111111111111/confirm",
+        method="OPTIONS",
+        headers={
+            "Origin": PRODUCTION_FRONTEND_ORIGIN,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "authorization, content-type, idempotency-key",
+        },
+    )
+    assert confirm_preflight.status_code == 200
+    assert confirm_preflight.headers.get("Access-Control-Allow-Origin") == PRODUCTION_FRONTEND_ORIGIN
+    confirm_allow_methods = {
+        m.strip().upper()
+        for m in (confirm_preflight.headers.get("Access-Control-Allow-Methods") or "").split(",")
+        if m.strip()
+    }
+    assert "POST" in confirm_allow_methods
+    confirm_allow_headers = {
+        h.strip().lower()
+        for h in (confirm_preflight.headers.get("Access-Control-Allow-Headers") or "").split(",")
+        if h.strip()
+    }
+    assert "content-type" in confirm_allow_headers
+    assert "authorization" in confirm_allow_headers
+    assert "idempotency-key" in confirm_allow_headers
+
     # Unlisted origin must not receive Access-Control-Allow-Origin
     blocked = client.open(
         "/api/auth/login",
