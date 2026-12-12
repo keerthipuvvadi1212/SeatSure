@@ -12,7 +12,7 @@ import {
 import { adminService } from "../services/adminService";
 import { innovationService } from "../services/innovationService";
 import { useToast } from "../context/ToastContext";
-import { extractErrorMessage, formatEventDate } from "../utils/formatters";
+import { extractErrorMessage, formatEventDate, getEventDisplayStatus } from "../utils/formatters";
 import LoadingSpinner from "../components/LoadingSpinner";
 import StatusBadge from "../components/StatusBadge";
 import { AnimatedNumber, HoverLiftCard, PageTransition } from "../components/MotionPrimitives";
@@ -495,7 +495,9 @@ export default function AdminDashboardPage() {
                   <td className="px-5 py-4 text-xs">{r.domain_name}</td>
                   <td className="px-5 py-4 text-xs">{r.provider_name}</td>
                   <td className="px-5 py-4 text-xs text-slate-500">{r.location}</td>
-                  <td className="px-5 py-4 text-xs capitalize font-semibold">{r.status}</td>
+                  <td className="px-5 py-4 text-xs">
+                    <StatusBadge status={getEventDisplayStatus(r)} />
+                  </td>
                 </tr>
               ))}
             </tbody>

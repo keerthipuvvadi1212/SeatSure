@@ -16,9 +16,10 @@ import { eventService } from "../services/eventService";
 import { holdService } from "../services/holdService";
 import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
-import { extractErrorMessage, formatEventDate, generateIdempotencyKey } from "../utils/formatters";
+import { extractErrorMessage, formatEventDate, generateIdempotencyKey, getEventDisplayStatus } from "../utils/formatters";
 import LoadingSpinner from "../components/LoadingSpinner";
 import HoldCountdownBadge from "../components/HoldCountdownBadge";
+import StatusBadge from "../components/StatusBadge";
 import EventSeatMap from "../components/selectors/EventSeatMap";
 import { FadeSlideUp, PageTransition } from "../components/MotionPrimitives";
 
@@ -173,6 +174,8 @@ export default function EventDetailsPage() {
 
   const available = event.remaining_seats ?? 0;
   const maxSelectable = Math.max(1, available);
+  const displayStatus = getEventDisplayStatus({ ...event, domain_slug: "event_booking" });
+  const isCompleted = displayStatus === "completed";
 
   return (
     <PageTransition className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
@@ -200,13 +203,16 @@ export default function EventDetailsPage() {
         <div className="space-y-6 lg:col-span-7">
           <FadeSlideUp className="glass-card rounded-2xl p-6 sm:p-8 shadow-sm">
             <div className="flex flex-wrap items-center gap-2">
-              <span
-                className={`rounded-full px-3 py-1 text-xs font-semibold ${
-                  available > 0 ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"
-                }`}
-              >
-                {available > 0 ? `${available} seats available` : "Sold Out"}
-              </span>
+              <StatusBadge status={displayStatus} />
+              {!isCompleted && (
+                <span
+                  className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                    available > 0 ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"
+                  }`}
+                >
+                  {available > 0 ? `${available} seats available` : "Sold Out"}
+                </span>
+              )}
               {event.organizer_name && (
                 <span className="rounded-full bg-indigo-50 px-3 py-1 text-xs font-medium text-indigo-700">
                   Hosted by {event.organizer_name}
@@ -260,7 +266,7 @@ export default function EventDetailsPage() {
               selectedSeats={selectedSeats}
               onChangeSelectedSeats={handleSeatSelectionChange}
               maxSelectable={Math.min(10, maxSelectable)}
-              disabled={available <= 0 || holding}
+              disabled={isCompleted || available <= 0 || holding}
             />
           </FadeSlideUp>
 
@@ -399,10 +405,12 @@ export default function EventDetailsPage() {
 
                 <button
                   type="submit"
-                  disabled={available <= 0 || holding}
+                  disabled={isCompleted || available <= 0 || holding}
                   className="w-full rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 py-3 text-sm font-semibold text-white shadow-md hover:from-indigo-700 hover:to-violet-700 disabled:cursor-not-allowed disabled:from-slate-300 disabled:to-slate-300 transition"
                 >
-                  {available <= 0
+                  {isCompleted
+                    ? "Event Completed"
+                    : available <= 0
                     ? "Event Sold Out"
                     : holding
                     ? "Locking Seats..."

@@ -19,10 +19,11 @@ import { eventService } from "../services/eventService";
 import { innovationService } from "../services/innovationService";
 import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
-import { extractErrorMessage, formatEventDate, generateIdempotencyKey } from "../utils/formatters";
+import { extractErrorMessage, formatEventDate, generateIdempotencyKey, getEventDisplayStatus } from "../utils/formatters";
 import { getDomainMeta, normalizeVehicleType } from "../utils/domainMeta";
 import LoadingSpinner from "../components/LoadingSpinner";
 import HoldCountdownBadge from "../components/HoldCountdownBadge";
+import StatusBadge from "../components/StatusBadge";
 import EventSeatMap from "../components/selectors/EventSeatMap";
 import ComputeClusterSelector from "../components/selectors/ComputeClusterSelector";
 import EvStationSelector from "../components/selectors/EvStationSelector";
@@ -483,7 +484,9 @@ export default function ResourceDetailsPage() {
   const meta = getDomainMeta(resource.domain_slug);
   const Icon = meta.icon;
   const d = resource.details || {};
-  const isMaintenance = resource.status === "maintenance";
+  const displayStatus = getEventDisplayStatus(resource);
+  const isMaintenance = displayStatus === "maintenance";
+  const isCompleted = displayStatus === "completed";
   const remainingCap = resource.availability?.remaining_capacity ?? 0;
   const liveUnits = slotAvailability?.units || resource.units || [];
   const isTimeSlotDomain = [
@@ -533,6 +536,18 @@ export default function ResourceDetailsPage() {
         </div>
       </div>
 
+      {isCompleted && (
+        <div className="mt-5 flex items-start gap-3 rounded-2xl border border-slate-300 bg-slate-100/90 p-4 text-sm text-slate-800 shadow-sm">
+          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-slate-600" />
+          <div>
+            <p className="font-bold">Event Completed</p>
+            <p className="mt-0.5 text-xs">
+              This event took place on {formatEventDate(d.event_date)} IST and is no longer accepting new reservations.
+            </p>
+          </div>
+        </div>
+      )}
+
       {isMaintenance && (
         <div className="mt-5 flex items-start gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 shadow-sm">
           <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
@@ -557,6 +572,7 @@ export default function ResourceDetailsPage() {
                 <Icon className="h-3.5 w-3.5" />
                 {meta.label}
               </span>
+              <StatusBadge status={displayStatus} />
               <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700">
                 <ShieldCheck className="h-3.5 w-3.5" />
                 {resource.reconciliation?.reconciled ? "Inventory Reconciled" : "Syncing"}
@@ -601,7 +617,7 @@ export default function ResourceDetailsPage() {
                   if (next.length > 0) setQuantity(next.length);
                 }}
                 maxSelectable={Math.min(10, Math.max(1, remainingCap))}
-                disabled={isMaintenance || submitting || remainingCap <= 0}
+                disabled={isMaintenance || isCompleted || submitting || remainingCap <= 0}
               />
             )}
 
@@ -845,10 +861,12 @@ export default function ResourceDetailsPage() {
 
                 <button
                   type="submit"
-                  disabled={submitting || isMaintenance || noUnitsAvailableForSlot || !canReserveAsConsumer}
+                  disabled={submitting || isMaintenance || isCompleted || noUnitsAvailableForSlot || !canReserveAsConsumer}
                   className="w-full rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 py-3 text-sm font-semibold text-white shadow-md hover:from-indigo-700 hover:to-violet-700 disabled:opacity-60 transition"
                 >
-                  {isMaintenance
+                  {isCompleted
+                    ? "Event Completed"
+                    : isMaintenance
                     ? "Under Maintenance"
                     : noUnitsAvailableForSlot
                     ? "All Ports / Slots Reserved for Window"

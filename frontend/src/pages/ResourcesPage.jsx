@@ -20,6 +20,7 @@ export default function ResourcesPage() {
   const [selectedDomain, setSelectedDomain] = useState(searchParams.get("domain") || "");
   const [search, setSearch] = useState(searchParams.get("q") || "");
   const [locationFilter, setLocationFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
 
   useEffect(() => {
     domainService.list().then(setDomains).catch(() => {});
@@ -36,13 +37,13 @@ export default function ResourcesPage() {
       else if (!silent) setLoading(true);
 
       try {
-        const params = {};
+        const params = { status: statusFilter };
         if (selectedDomain) params.domain = selectedDomain;
         if (search.trim()) params.search = search.trim();
         if (locationFilter.trim()) params.location = locationFilter.trim();
 
         const items = await resourceService.list(params);
-        setResources(items);
+        setResources(items.filter((item) => item.status !== "inactive"));
       } catch (err) {
         if (!silent) {
           toast.error(extractErrorMessage(err, "Failed to load resources."));
@@ -52,7 +53,7 @@ export default function ResourcesPage() {
         setRefreshing(false);
       }
     },
-    [selectedDomain, search, locationFilter, toast]
+    [selectedDomain, search, locationFilter, statusFilter, toast]
   );
 
   useEffect(() => {
@@ -119,8 +120,8 @@ export default function ResourcesPage() {
         ))}
       </div>
 
-      {/* Search & Location Filter */}
-      <div className="glass-card mt-4 grid gap-3 rounded-2xl p-4 shadow-sm sm:grid-cols-2">
+      {/* Search, Location & Status Filter */}
+      <div className="glass-card mt-4 grid gap-3 rounded-2xl p-4 shadow-sm sm:grid-cols-3">
         <div className="relative">
           <Search className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-slate-400" />
           <input
@@ -141,6 +142,18 @@ export default function ResourcesPage() {
             className="w-full rounded-xl border border-slate-200 py-2.5 pl-10 pr-3.5 text-sm focus:border-brand-600 focus:outline-none"
           />
         </div>
+        <div>
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            aria-label="Filter by resource status"
+            className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-medium text-navy-900 focus:border-brand-600 focus:outline-none"
+          >
+            <option value="all">All Statuses</option>
+            <option value="active">Active Only</option>
+            <option value="completed">Completed Events</option>
+          </select>
+        </div>
       </div>
 
       <div className="mt-8">
@@ -156,6 +169,7 @@ export default function ResourcesPage() {
               handleDomainSelect("");
               setSearch("");
               setLocationFilter("");
+              setStatusFilter("all");
             }}
           />
         ) : (

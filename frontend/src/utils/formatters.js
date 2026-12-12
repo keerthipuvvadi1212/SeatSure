@@ -2,14 +2,48 @@ export function formatEventDate(isoString) {
   if (!isoString) return "TBD";
   const date = new Date(isoString);
   if (Number.isNaN(date.getTime())) return "Invalid date";
-  return new Intl.DateTimeFormat("en-US", {
+  return new Intl.DateTimeFormat("en-IN", {
+    timeZone: "Asia/Kolkata",
     weekday: "short",
     month: "short",
     day: "numeric",
     year: "numeric",
     hour: "numeric",
     minute: "2-digit",
+    hour12: true,
   }).format(date);
+}
+
+export function getEventDisplayStatus(item, nowMs = Date.now()) {
+  const raw = String(item?.status || "active").trim().toLowerCase();
+  if (raw === "maintenance" || raw === "inactive" || raw === "completed") {
+    return raw;
+  }
+
+  const isEventItem =
+    item?.domain_slug === "event_booking" ||
+    (!item?.domain_slug && Boolean(item?.event_date || item?.details?.event_date));
+
+  if (!isEventItem) {
+    return raw || "active";
+  }
+
+  const cutoffRaw =
+    item?.details?.end_date ||
+    item?.end_date ||
+    item?.details?.event_date ||
+    item?.event_date;
+
+  if (!cutoffRaw) {
+    return "active";
+  }
+
+  const cutoffMs = new Date(cutoffRaw).getTime();
+  if (Number.isNaN(cutoffMs)) {
+    return "active";
+  }
+
+  return cutoffMs <= nowMs ? "completed" : "active";
 }
 
 export function getSecondsRemaining(expiresAtIso) {

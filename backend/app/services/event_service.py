@@ -13,7 +13,7 @@ from app.services.reconcile_service import get_event_inventory_snapshot
 from app.services.seed_service import ensure_base_seed_data
 from app.services.sync_helper import sync_legacy_event_availability
 from app.utils.errors import AppError
-from app.utils.time import utcnow
+from app.utils.time import compute_event_display_status, now_kolkata, utcnow
 from app.utils.validators import parse_iso_datetime, parse_positive_int, require_non_empty_string
 
 
@@ -115,9 +115,16 @@ def list_events(filters: dict | None = None) -> list[dict]:
     elif availability == "sold_out":
         query = query.where(Event.remaining_seats == 0)
 
+    current_ist = now_kolkata()
     upcoming = (filters.get("upcoming") or "").strip().lower()
     if upcoming == "true":
-        query = query.where(Event.event_date >= utcnow())
+        query = query.where(Event.event_date > current_ist)
+
+    status_filter = (filters.get("status") or "").strip().lower()
+    if status_filter == "active":
+        query = query.where(Event.event_date > current_ist)
+    elif status_filter == "completed":
+        query = query.where(Event.event_date <= current_ist)
 
     query = query.order_by(Event.event_date.asc(), Event.created_at.desc())
     events = db.session.execute(query).scalars().all()
@@ -279,14 +286,13 @@ def get_organizer_events(organizer: User) -> list[dict]:
 
 def get_organizer_dashboard(organizer: User) -> dict:
     events = get_organizer_events(organizer)
-    now_iso = utcnow().isoformat()
 
     total_capacity = sum(e["capacity"] for e in events)
     total_remaining = sum(e["remaining_seats"] for e in events)
     total_active_holds_seats = sum(e["active_holds_seats"] for e in events)
     total_confirmed_bookings_seats = sum(e["confirmed_bookings_seats"] for e in events)
     total_confirmed_bookings_count = sum(e["confirmed_bookings_count"] for e in events)
-    upcoming_events_count = sum(1 for e in events if e["event_date"] and e["event_date"] >= now_iso)
+    upcoming_events_count = sum(1 for e in events if e.get("status") == "active")
 
     return {
         "summary": {

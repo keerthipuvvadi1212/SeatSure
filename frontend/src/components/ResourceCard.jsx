@@ -1,7 +1,8 @@
 import { MapPin, ArrowRight, Layers } from "lucide-react";
 import { Link } from "react-router-dom";
 import { getDomainMeta, getVehicleTypeMeta } from "../utils/domainMeta";
-import { formatEventDate } from "../utils/formatters";
+import { formatEventDate, getEventDisplayStatus } from "../utils/formatters";
+import StatusBadge from "./StatusBadge";
 
 function formatUnitMetric(resource, unitWord) {
   const us = resource.unit_summary;
@@ -42,6 +43,7 @@ function renderKeyMetrics(resource) {
 export default function ResourceCard({ resource }) {
   const meta = getDomainMeta(resource.domain_slug);
   const Icon = meta.icon;
+  const displayStatus = getEventDisplayStatus(resource);
 
   return (
     <article className="glow-border-card glass-card group flex flex-col justify-between rounded-2xl p-5 shadow-sm transition-all duration-200 hover:-translate-y-1 hover:border-brand-300 hover:shadow-glass-hover">
@@ -53,7 +55,7 @@ export default function ResourceCard({ resource }) {
             <Icon className="h-3.5 w-3.5" />
             {meta.shortLabel}
           </span>
-          <span className="text-xs font-medium capitalize text-slate-400">{resource.status}</span>
+          <StatusBadge status={displayStatus} />
         </div>
 
         <h3 className="mt-3 text-lg font-bold text-navy-900 group-hover:text-brand-700 transition line-clamp-2">

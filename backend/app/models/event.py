@@ -1,7 +1,7 @@
 import uuid
 from sqlalchemy import CheckConstraint
 from app.extensions import db
-from app.utils.time import to_iso_utc, utcnow
+from app.utils.time import compute_event_display_status, to_iso_utc, utcnow
 
 
 class Event(db.Model):
@@ -44,5 +44,6 @@ class Event(db.Model):
             "capacity": self.capacity,
             "remaining_seats": self.remaining_seats,
             "available_seats": self.remaining_seats,
+            "status": compute_event_display_status("active", self.event_date),
             "created_at": to_iso_utc(self.created_at),
         }

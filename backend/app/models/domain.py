@@ -1,7 +1,7 @@
 import uuid
 from sqlalchemy import CheckConstraint, Index, UniqueConstraint
 from app.extensions import db
-from app.utils.time import to_iso_utc, utcnow
+from app.utils.time import get_effective_resource_status, to_iso_utc, utcnow
 
 
 class DomainCategory(db.Model):
@@ -119,6 +119,7 @@ class Resource(db.Model):
         return {}
 
     def to_dict(self, include_units: bool = False) -> dict:
+        effective_status = get_effective_resource_status(self)
         payload = {
             "id": str(self.id),
             "provider_id": str(self.provider_id),
@@ -132,7 +133,8 @@ class Resource(db.Model):
             "description": self.description,
             "location": self.location,
             "allocation_strategy": self.allocation_strategy,
-            "status": self.status,
+            "status": effective_status,
+            "raw_status": self.status,
             "requires_approval": self.requires_approval,
             "price_per_unit": self.price_per_unit,
             "maintenance_reason": self.maintenance_reason,

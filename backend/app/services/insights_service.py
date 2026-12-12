@@ -8,7 +8,7 @@ from app.models.reservation import Reservation
 from app.models.user import User, canonicalize_role
 from app.services.reservation_engine.expiration_engine import sweep_all_expired_holds
 from app.services.reservation_engine.reconciliation_engine import compute_live_unit_summaries
-from app.utils.time import utcnow
+from app.utils.time import get_effective_resource_status, now_kolkata, utcnow
 
 
 def get_resource_recommendations(user: User | None, filters: dict | None = None) -> dict:
@@ -36,11 +36,13 @@ def get_resource_recommendations(user: User | None, filters: dict | None = None)
         user_past_domains.update(past_res)
 
     sweep_all_expired_holds()
-    resources = (
+    current_ist = now_kolkata()
+    raw_resources = (
         db.session.execute(select(Resource).where(Resource.status == "active"))
         .scalars()
         .all()
     )
+    resources = [r for r in raw_resources if get_effective_resource_status(r, now=current_ist) == "active"]
     unit_summaries = compute_live_unit_summaries(resources)
 
     scored = []

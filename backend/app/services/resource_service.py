@@ -31,7 +31,7 @@ from app.services.reservation_engine.reconciliation_engine import (
     reconcile_resource,
 )
 from app.utils.errors import AppError
-from app.utils.time import utcnow
+from app.utils.time import get_effective_resource_status, now_kolkata, utcnow
 from app.utils.validators import (
     normalize_parking_vehicle_type,
     parse_iso_datetime,
@@ -353,7 +353,9 @@ def list_resources(filters: dict | None = None) -> list[dict]:
     query = select(Resource).join(DomainCategory, Resource.domain_id == DomainCategory.id)
 
     status = (filters.get("status") or "active").strip().lower()
-    if status != "all":
+    if status == "completed":
+        query = query.where(Resource.status == "active")
+    elif status != "all":
         query = query.where(Resource.status == status)
 
     domain_slug = (filters.get("domain") or filters.get("domain_slug") or "").strip().lower()
@@ -377,6 +379,9 @@ def list_resources(filters: dict | None = None) -> list[dict]:
 
     query = query.order_by(Resource.created_at.desc())
     resources = db.session.execute(query).scalars().all()
+    current_ist = now_kolkata()
+    if status != "all":
+        resources = [r for r in resources if get_effective_resource_status(r, now=current_ist) == status]
     unit_summaries = compute_live_unit_summaries(resources)
     results = []
     for r in resources:
@@ -703,6 +708,7 @@ def get_provider_dashboard(provider_user: User) -> dict:
         "summary": {
             "total_resources": len(resource_items),
             "active_resources": sum(1 for r in resource_items if r["status"] == "active"),
+            "completed_resources": sum(1 for r in resource_items if r["status"] == "completed"),
             "active_holds": int(active_holds),
             "confirmed_reservations": int(confirmed_reservations),
             "cancelled_reservations": int(cancelled_reservations),

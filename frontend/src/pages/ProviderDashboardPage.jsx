@@ -25,7 +25,7 @@ import { resourceService } from "../services/resourceService";
 import { innovationService } from "../services/innovationService";
 import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
-import { extractErrorMessage, formatEventDate } from "../utils/formatters";
+import { extractErrorMessage, formatEventDate, getEventDisplayStatus } from "../utils/formatters";
 import { getDomainMeta, getVehicleTypeMeta, normalizeVehicleType } from "../utils/domainMeta";
 import LoadingSpinner from "../components/LoadingSpinner";
 import EmptyState from "../components/EmptyState";
@@ -319,7 +319,10 @@ export default function ProviderDashboardPage() {
           <p className="mt-2 text-3xl font-extrabold text-navy-900">
             <AnimatedNumber value={summary?.total_resources ?? 0} />
           </p>
-          <p className="mt-1 text-xs text-slate-500">{summary?.active_resources ?? 0} active</p>
+          <p className="mt-1 text-xs text-slate-500">
+            {summary?.active_resources ?? 0} active
+            {summary?.completed_resources ? ` • ${summary.completed_resources} completed` : ""}
+          </p>
         </HoverLiftCard>
         <HoverLiftCard className="glass-card rounded-2xl p-5 shadow-sm">
           <div className="flex items-center justify-between text-xs font-semibold uppercase text-slate-500">
@@ -431,18 +434,22 @@ export default function ProviderDashboardPage() {
                         })()}
                       </td>
                       <td className="px-5 py-4">
-                        <button
-                          type="button"
-                          onClick={() => handleToggleMaintenance(res)}
-                          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold capitalize transition ${
-                            res.status === "maintenance"
-                              ? "border-amber-300 bg-amber-50 text-amber-800"
-                              : "border-slate-200 bg-white text-navy-900 hover:bg-slate-100"
-                          }`}
-                        >
-                          <Wrench className="h-3.5 w-3.5" />
-                          {res.status}
-                        </button>
+                        {getEventDisplayStatus(res) === "completed" ? (
+                          <StatusBadge status="completed" />
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleToggleMaintenance(res)}
+                            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold capitalize transition ${
+                              res.status === "maintenance"
+                                ? "border-amber-300 bg-amber-50 text-amber-800"
+                                : "border-slate-200 bg-white text-navy-900 hover:bg-slate-100"
+                            }`}
+                          >
+                            <Wrench className="h-3.5 w-3.5" />
+                            {getEventDisplayStatus(res)}
+                          </button>
+                        )}
                       </td>
                       <td className="px-5 py-4">
                         <span

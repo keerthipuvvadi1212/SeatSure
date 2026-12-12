@@ -25,7 +25,7 @@ import { reservationService } from "../services/reservationService";
 import { resourceService } from "../services/resourceService";
 import { domainService } from "../services/domainService";
 import { innovationService } from "../services/innovationService";
-import { formatCountdown } from "../utils/formatters";
+import { formatCountdown, formatEventDate, getEventDisplayStatus } from "../utils/formatters";
 import { getDomainMeta } from "../utils/domainMeta";
 
 describe("formatters and domain metadata", () => {
@@ -778,5 +778,96 @@ describe("Navigation and Dashboard Recommendation UI", () => {
     expect(clientWithoutApi.getUri({ url: "/auth/login" })).toBe(
       "https://seatsure-wve2.onrender.com/api/auth/login"
     );
+  });
+
+  it("derives Completed vs Active status in Asia/Kolkata for past, ongoing, and upcoming events", () => {
+    const nowMs = new Date("2026-12-12T21:32:00+05:30").getTime();
+
+    // Past Dec 10 event -> completed
+    expect(
+      getEventDisplayStatus(
+        {
+          id: "ev-past",
+          domain_slug: "event_booking",
+          status: "active",
+          details: { event_date: "2026-12-10T21:01:00+05:30" },
+        },
+        nowMs
+      )
+    ).toBe("completed");
+
+    // Ongoing event (started earlier, end_date still ahead) -> active
+    expect(
+      getEventDisplayStatus(
+        {
+          id: "ev-ongoing",
+          domain_slug: "event_booking",
+          status: "active",
+          details: {
+            event_date: "2026-12-12T20:00:00+05:30",
+            end_date: "2026-12-12T23:00:00+05:30",
+          },
+        },
+        nowMs
+      )
+    ).toBe("active");
+
+    // Upcoming event -> active
+    expect(
+      getEventDisplayStatus(
+        {
+          id: "ev-upcoming",
+          domain_slug: "event_booking",
+          status: "active",
+          details: { event_date: "2026-12-15T18:00:00+05:30" },
+        },
+        nowMs
+      )
+    ).toBe("active");
+
+    // Non-event domains remain untouched
+    expect(
+      getEventDisplayStatus({ id: "park-1", domain_slug: "smart_parking", status: "active" }, nowMs)
+    ).toBe("active");
+
+    // ResourceCard and EventCard show Completed badge for past Dec 10 event
+    const { unmount } = render(
+      <MemoryRouter>
+        <ResourceCard
+          resource={{
+            id: "ev-past-res",
+            title: "Tech Fest 2026",
+            description: "Annual fest",
+            location: "Hyderabad",
+            domain_slug: "event_booking",
+            status: "active",
+            availability: { total_capacity: 100, remaining_capacity: 50 },
+            details: { event_date: "2026-12-10T21:01:00+05:30", ticket_category: "General" },
+          }}
+        />
+      </MemoryRouter>
+    );
+    expect(screen.getByText(/completed/i)).toBeInTheDocument();
+    expect(formatEventDate("2026-12-10T15:31:00Z")).toContain("Dec");
+    unmount();
+
+    render(
+      <MemoryRouter>
+        <EventCard
+          event={{
+            id: "ev-past-legacy",
+            name: "Tech Innovation Summit 2026",
+            description: "Summit",
+            location: "Bengaluru",
+            event_date: "2026-12-10T22:00:00+05:30",
+            capacity: 100,
+            remaining_seats: 20,
+            available_seats: 20,
+          }}
+        />
+      </MemoryRouter>
+    );
+    expect(screen.getByText(/completed/i)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /View Details/i })).toBeInTheDocument();
   });
 });

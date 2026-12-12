@@ -1,11 +1,14 @@
 import { Calendar, MapPin, Users, ArrowRight } from "lucide-react";
 import { Link } from "react-router-dom";
-import { formatEventDate } from "../utils/formatters";
+import { formatEventDate, getEventDisplayStatus } from "../utils/formatters";
+import StatusBadge from "./StatusBadge";
 
 export default function EventCard({ event }) {
   const available = event.available_seats ?? event.remaining_seats ?? 0;
   const capacity = event.capacity || 1;
   const filledRatio = Math.min(100, Math.max(0, Math.round(((capacity - available) / capacity) * 100)));
+  const displayStatus = getEventDisplayStatus({ ...event, domain_slug: "event_booking" });
+  const isCompleted = displayStatus === "completed";
   const isSoldOut = available <= 0;
   const isLow = available > 0 && available <= Math.max(5, Math.ceil(capacity * 0.15));
 
@@ -13,17 +16,21 @@ export default function EventCard({ event }) {
     <article className="glow-border-card glass-card group flex flex-col justify-between rounded-2xl p-5 shadow-sm transition-all duration-200 hover:-translate-y-1 hover:border-brand-300 hover:shadow-glass-hover">
       <div>
         <div className="flex items-start justify-between gap-3">
-          <span
-            className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-              isSoldOut
-                ? "bg-rose-50 text-rose-700"
-                : isLow
-                ? "bg-amber-50 text-amber-800"
-                : "bg-emerald-50 text-emerald-700"
-            }`}
-          >
-            {isSoldOut ? "Sold Out" : isLow ? `${available} seats left` : `${available} available`}
-          </span>
+          {isCompleted ? (
+            <StatusBadge status="completed" />
+          ) : (
+            <span
+              className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                isSoldOut
+                  ? "bg-rose-50 text-rose-700"
+                  : isLow
+                  ? "bg-amber-50 text-amber-800"
+                  : "bg-emerald-50 text-emerald-700"
+              }`}
+            >
+              {isSoldOut ? "Sold Out" : isLow ? `${available} seats left` : `${available} available`}
+            </span>
+          )}
           <span className="text-xs font-medium text-slate-400">Cap: {capacity}</span>
         </div>
 
@@ -54,7 +61,7 @@ export default function EventCard({ event }) {
         <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
           <div
             className={`h-full rounded-full transition-all ${
-              isSoldOut ? "bg-rose-500" : isLow ? "bg-amber-500" : "bg-brand-600"
+              isCompleted ? "bg-slate-400" : isSoldOut ? "bg-rose-500" : isLow ? "bg-amber-500" : "bg-brand-600"
             }`}
             style={{ width: `${filledRatio}%` }}
           />
@@ -63,12 +70,12 @@ export default function EventCard({ event }) {
         <Link
           to={`/events/${event.id}`}
           className={`mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition ${
-            isSoldOut
+            isCompleted || isSoldOut
               ? "border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
               : "bg-navy-900 text-white hover:bg-brand-600"
           }`}
         >
-          {isSoldOut ? "View Details" : "Select Seats"}
+          {isCompleted || isSoldOut ? "View Details" : "Select Seats"}
           <ArrowRight className="h-4 w-4" />
         </Link>
       </div>

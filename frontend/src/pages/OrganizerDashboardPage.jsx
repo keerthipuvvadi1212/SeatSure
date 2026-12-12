@@ -14,9 +14,10 @@ import {
 import { organizerService } from "../services/organizerService";
 import { eventService } from "../services/eventService";
 import { useToast } from "../context/ToastContext";
-import { extractErrorMessage, formatEventDate, toLocalDateTimeInput } from "../utils/formatters";
+import { extractErrorMessage, formatEventDate, getEventDisplayStatus, toLocalDateTimeInput } from "../utils/formatters";
 import LoadingSpinner from "../components/LoadingSpinner";
 import EmptyState from "../components/EmptyState";
+import StatusBadge from "../components/StatusBadge";
 
 export default function OrganizerDashboardPage() {
   const toast = useToast();
@@ -300,12 +301,15 @@ export default function OrganizerDashboardPage() {
                 {events.map((ev) => (
                   <tr key={ev.id} className="hover:bg-slate-50/70">
                     <td className="px-5 py-4">
-                      <Link
-                        to={`/events/${ev.id}`}
-                        className="font-bold text-navy-900 hover:text-brand-600"
-                      >
-                        {ev.name}
-                      </Link>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Link
+                          to={`/events/${ev.id}`}
+                          className="font-bold text-navy-900 hover:text-brand-600"
+                        >
+                          {ev.name}
+                        </Link>
+                        <StatusBadge status={getEventDisplayStatus({ ...ev, domain_slug: "event_booking" })} />
+                      </div>
                     </td>
                     <td className="px-5 py-4 text-xs text-slate-600">
                       <p>{formatEventDate(ev.event_date)}</p>
