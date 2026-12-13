@@ -54,7 +54,10 @@ class BaseConfig:
     RATELIMIT_ENABLED = os.getenv("RATELIMIT_ENABLED", "true").lower() == "true"
     RATELIMIT_STORAGE_URI = os.getenv("RATELIMIT_STORAGE_URI", "memory://")
 
-    # SMTP & Auth Security Settings
+    # Email / Resend HTTPS API & SMTP Settings
+    RESEND_API_KEY = os.getenv("RESEND_API_KEY", "").strip()
+    RESEND_FROM_EMAIL = os.getenv("RESEND_FROM_EMAIL", "").strip()
+    RESEND_API_URL = os.getenv("RESEND_API_URL", "https://api.resend.com/emails").strip()
     SMTP_HOST = os.getenv("SMTP_HOST", "").strip()
     SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))
     SMTP_USER = os.getenv("SMTP_USER", "").strip()
@@ -93,6 +96,8 @@ class TestingConfig(BaseConfig):
     }
     ENABLE_SWEEPER = False
     RATELIMIT_ENABLED = False
+    RESEND_API_KEY = ""
+    RESEND_FROM_EMAIL = ""
     SMTP_HOST = ""
     SMTP_USER = ""
     SMTP_PASSWORD = ""

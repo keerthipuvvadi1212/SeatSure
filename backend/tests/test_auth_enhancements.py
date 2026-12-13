@@ -1,8 +1,13 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+import io
+import json
+import re
 import smtplib
 import threading
+import urllib.error
+import urllib.request
 from app.extensions import db
 from app.models.auth_security import EmailOTP, PasswordResetToken
 from app.models.user import User
@@ -512,3 +517,162 @@ def test_gmail_config_and_smtp_auth_connection_errors(app, monkeypatch):
         ph = send_verification_otp_email("u@example.com", "User", "654321", 5)
         assert ph.delivered is False
         assert "placeholder" in (ph.error or "").lower()
+
+
+def test_resend_api_otp_and_password_reset_delivery_success(app, client, monkeypatch):
+    calls = []
+
+    class FakeResponse:
+        status = 201
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return b'{"id": "re_msg_001"}'
+
+    def fake_urlopen(req, timeout=10):
+        calls.append(
+            {
+                "url": req.full_url,
+                "method": req.get_method(),
+                "auth": req.get_header("Authorization"),
+                "body": json.loads(req.data.decode("utf-8")),
+                "timeout": timeout,
+            }
+        )
+        return FakeResponse()
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setitem(app.config, "RESEND_API_KEY", "re_test_secret_123456")
+    monkeypatch.setitem(app.config, "RESEND_FROM_EMAIL", "onboarding@resend.dev")
+    monkeypatch.setitem(app.config, "SMTP_HOST", "")
+
+    # 1. Registration sends 6-digit OTP over Resend HTTPS API
+    reg = client.post(
+        "/api/auth/register",
+        json={
+            "full_name": "Resend Tester",
+            "email": "resend-user@example.com",
+            "password": "Password123!",
+            "role": "consumer",
+        },
+    )
+    assert reg.status_code == 201
+    reg_data = reg.get_json()["data"]
+    assert reg_data["verification_required"] is True
+    assert reg_data["email_sent"] is True
+    assert len(calls) == 1
+    assert calls[0]["url"] == "https://api.resend.com/emails"
+    assert calls[0]["method"] == "POST"
+    assert calls[0]["auth"] == "Bearer re_test_secret_123456"
+    assert calls[0]["body"]["from"] == "SeatSure Platform <onboarding@resend.dev>"
+    assert calls[0]["body"]["to"] == ["resend-user@example.com"]
+
+    otp_match = re.search(r"verification code is:\s*(\d{6})", calls[0]["body"]["text"])
+    assert otp_match is not None
+    otp_code = otp_match.group(1)
+
+    verify = client.post(
+        "/api/auth/verify-email",
+        json={"email": "resend-user@example.com", "otp": otp_code},
+    )
+    assert verify.status_code == 200
+    assert verify.get_json()["data"]["user"]["email_verified"] is True
+
+    # 2. Forgot password sends reset link over Resend HTTPS API
+    forgot = client.post("/api/auth/forgot-password", json={"email": "resend-user@example.com"})
+    assert forgot.status_code == 200
+    assert forgot.get_json()["data"]["email_sent"] is True
+    assert len(calls) == 2
+    token_match = re.search(r"/reset-password\?token=([^\s<\"']+)", calls[1]["body"]["text"])
+    assert token_match is not None
+
+    # 3. Password reset sends confirmation email over Resend HTTPS API
+    reset = client.post(
+        "/api/auth/reset-password",
+        json={"token": token_match.group(1), "new_password": "UpdatedPass456!"},
+    )
+    assert reset.status_code == 200
+    assert len(calls) == 3
+    assert "Password Changed" in calls[2]["body"]["subject"]
+
+
+def test_resend_api_delivery_failures_do_not_verify_or_claim_sent(app, client, monkeypatch):
+    def fake_http_error(req, timeout=10):
+        raise urllib.error.HTTPError(
+            req.full_url,
+            403,
+            "Forbidden",
+            {},
+            io.BytesIO(b'{"message":"domain not verified"}'),
+        )
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_http_error)
+    monkeypatch.setitem(app.config, "RESEND_API_KEY", "re_test_secret_999")
+    monkeypatch.setitem(app.config, "RESEND_FROM_EMAIL", "SeatSure <noreply@seatsure.example>")
+    monkeypatch.setitem(app.config, "SMTP_HOST", "")
+
+    reg = client.post(
+        "/api/auth/register",
+        json={
+            "full_name": "Fail User",
+            "email": "resend-fail@example.com",
+            "password": "Password123!",
+        },
+    )
+    assert reg.status_code == 201
+    data = reg.get_json()["data"]
+    assert data["email_sent"] is False
+    assert data["cooldown_seconds"] == 0
+    assert "403" in (data["delivery_error"] or "")
+    assert "domain not verified" in (data["delivery_error"] or "")
+    assert "re_test_secret_999" not in (data["delivery_error"] or "")
+
+    with app.app_context():
+        u = User.query.filter_by(email="resend-fail@example.com").first()
+        assert u is not None
+        assert u.email_verified is False
+
+    login_blocked = client.post(
+        "/api/auth/login",
+        json={"email": "resend-fail@example.com", "password": "Password123!"},
+    )
+    assert login_blocked.status_code == 403
+    assert login_blocked.get_json()["code"] == "EMAIL_NOT_VERIFIED"
+
+    # Resend OTP fails honestly on network error too
+    def fake_url_error(req, timeout=10):
+        raise urllib.error.URLError("TLS handshake timeout")
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_url_error)
+    resend = client.post("/api/auth/resend-otp", json={"email": "resend-fail@example.com"})
+    assert resend.status_code == 502
+    resend_json = resend.get_json()
+    assert resend_json["details"]["email_sent"] is False
+    assert "TLS handshake timeout" in resend_json["details"]["delivery_error"]
+
+    with app.app_context():
+        u = User.query.filter_by(email="resend-fail@example.com").first()
+        assert u.email_verified is False
+
+    # Missing RESEND_FROM_EMAIL and placeholder RESEND_API_KEY rejected before hitting network
+    def should_not_call(*args, **kwargs):
+        raise AssertionError("urlopen must not be called for invalid config")
+
+    monkeypatch.setattr(urllib.request, "urlopen", should_not_call)
+    monkeypatch.setitem(app.config, "RESEND_FROM_EMAIL", "")
+    monkeypatch.setitem(app.config, "SMTP_FROM_EMAIL", "no-reply@seatsure.local")
+    with app.app_context():
+        missing_from = send_verification_otp_email("u@example.com", "User", "654321", 5)
+        assert missing_from.delivered is False
+        assert "RESEND_FROM_EMAIL" in (missing_from.error or "")
+
+    monkeypatch.setitem(app.config, "RESEND_API_KEY", "re_your_resend_api_key")
+    with app.app_context():
+        placeholder_key = send_verification_otp_email("u@example.com", "User", "654321", 5)
+        assert placeholder_key.delivered is False
+        assert "placeholder" in (placeholder_key.error or "").lower()

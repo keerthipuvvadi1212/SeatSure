@@ -1,6 +1,9 @@
 from email.message import EmailMessage
 from html import escape
+import json
 import smtplib
+import urllib.error
+import urllib.request
 from flask import current_app
 
 
@@ -10,22 +13,122 @@ class EmailDeliveryResult:
         self.error = error
 
 
+def _format_from_header(from_email: str, from_name: str) -> str:
+    cleaned = from_email.strip()
+    if "<" in cleaned and ">" in cleaned:
+        return cleaned
+    return f"{from_name} <{cleaned}>" if from_name else cleaned
+
+
+def _send_via_resend(
+    to_email: str,
+    subject: str,
+    plain_body: str,
+    html_body: str,
+    api_key: str,
+) -> EmailDeliveryResult:
+    """Send an email over Resend HTTPS API without touching SMTP ports."""
+    lowered_key = api_key.lower()
+    if (
+        lowered_key.startswith(("re_your", "your_", "your-", "replace"))
+        or "placeholder" in lowered_key
+    ):
+        return EmailDeliveryResult(
+            delivered=False,
+            error="Placeholder RESEND_API_KEY is configured. Set your real Resend API key and restart the backend.",
+        )
+
+    from_email = current_app.config.get("RESEND_FROM_EMAIL", "").strip()
+    if not from_email:
+        smtp_from = current_app.config.get("SMTP_FROM_EMAIL", "").strip()
+        if smtp_from and not smtp_from.endswith(".local"):
+            from_email = smtp_from
+
+    if not from_email or from_email.lower().startswith(("your_", "your-", "your.")):
+        return EmailDeliveryResult(
+            delivered=False,
+            error="RESEND_FROM_EMAIL is not configured. Set a verified sender email (or onboarding@resend.dev for Resend testing).",
+        )
+
+    from_name = current_app.config.get("SMTP_FROM_NAME", "SeatSure Platform").strip() or "SeatSure Platform"
+    api_url = (current_app.config.get("RESEND_API_URL") or "https://api.resend.com/emails").strip()
+    timeout = int(current_app.config.get("SMTP_TIMEOUT_SECONDS", 10))
+
+    payload = json.dumps(
+        {
+            "from": _format_from_header(from_email, from_name),
+            "to": [to_email],
+            "subject": subject,
+            "html": html_body,
+            "text": plain_body,
+        }
+    ).encode("utf-8")
+
+    req = urllib.request.Request(
+        api_url,
+        data=payload,
+        method="POST",
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": "SeatSure-Backend/1.0",
+        },
+    )
+
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            status = getattr(resp, "status", 200)
+            if 200 <= status < 300:
+                return EmailDeliveryResult(delivered=True)
+            current_app.logger.error("Resend API returned unexpected status %s for %s", status, to_email)
+            return EmailDeliveryResult(
+                delivered=False,
+                error=f"Resend email API returned HTTP {status}.",
+            )
+    except urllib.error.HTTPError as exc:
+        detail = exc.reason or f"HTTP {exc.code}"
+        try:
+            raw_body = exc.read().decode("utf-8", errors="replace")
+            parsed = json.loads(raw_body)
+            if isinstance(parsed, dict) and parsed.get("message"):
+                detail = str(parsed["message"])
+        except Exception:
+            pass
+        current_app.logger.error("Resend API rejected email to %s (%s): %s", to_email, exc.code, detail)
+        return EmailDeliveryResult(
+            delivered=False,
+            error=f"Resend API rejected email delivery ({exc.code}): {detail}",
+        )
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        current_app.logger.error("Resend API delivery failed for %s: %s", to_email, exc)
+        return EmailDeliveryResult(
+            delivered=False,
+            error=f"Resend API connection error: {exc}",
+        )
+
+
 def _send_email_message(to_email: str, subject: str, plain_body: str, html_body: str) -> EmailDeliveryResult:
     """
-    Send an HTML + plain-text email over configured SMTP.
+    Send an HTML + plain-text email via Resend HTTPS API (when RESEND_API_KEY is set)
+    or configured SMTP (local testing / Mailpit / direct SMTP).
     Never fakes delivery: returns EmailDeliveryResult(delivered=False, error=...)
-    when SMTP is unconfigured or fails.
+    when unconfigured or on failure.
     """
+    resend_api_key = current_app.config.get("RESEND_API_KEY", "").strip()
+    if resend_api_key:
+        return _send_via_resend(to_email, subject, plain_body, html_body, resend_api_key)
+
     host = current_app.config.get("SMTP_HOST", "").strip()
     if not host:
         current_app.logger.warning(
-            "SMTP_HOST is not configured; email to %s (%s) was not sent.",
+            "Neither RESEND_API_KEY nor SMTP_HOST is configured; email to %s (%s) was not sent.",
             to_email,
             subject,
         )
         return EmailDeliveryResult(
             delivered=False,
-            error="Email delivery is not configured yet. Add SMTP credentials in backend/.env (or start local_smtp_sink.py on 127.0.0.1:1025), restart the backend, and click Resend OTP.",
+            error="Email delivery is not configured yet. Configure RESEND_API_KEY and RESEND_FROM_EMAIL (production) or SMTP settings in backend/.env (or local_smtp_sink.py on 127.0.0.1:1025), restart the backend, and click Resend OTP.",
         )
 
     port = int(current_app.config.get("SMTP_PORT", 587))
