@@ -1,12 +1,16 @@
 import asyncio
+import base64
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from email import policy
+from email.parser import BytesParser
 import io
 import json
 import re
 import smtplib
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 from app.extensions import db
 from app.models.auth_security import EmailOTP, PasswordResetToken
@@ -676,3 +680,215 @@ def test_resend_api_delivery_failures_do_not_verify_or_claim_sent(app, client, m
         placeholder_key = send_verification_otp_email("u@example.com", "User", "654321", 5)
         assert placeholder_key.delivered is False
         assert "placeholder" in (placeholder_key.error or "").lower()
+
+
+def test_gmail_api_otp_and_password_reset_delivery_success(app, client, monkeypatch):
+    token_requests = []
+    send_requests = []
+
+    class FakeJsonResponse:
+        def __init__(self, payload: dict, status: int = 200):
+            self.payload = payload
+            self.status = status
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return json.dumps(self.payload).encode("utf-8")
+
+    def fake_urlopen(req, timeout=10):
+        if "oauth2.googleapis.com" in req.full_url:
+            form = urllib.parse.parse_qs(req.data.decode("utf-8"))
+            token_requests.append({"url": req.full_url, "form": form, "timeout": timeout})
+            return FakeJsonResponse({"access_token": "ya29.fake_access_token_xyz", "expires_in": 3599})
+        if "gmail.googleapis.com" in req.full_url:
+            body = json.loads(req.data.decode("utf-8"))
+            raw_bytes = base64.urlsafe_b64decode(body["raw"].encode("ascii"))
+            parsed_msg = BytesParser(policy=policy.default).parsebytes(raw_bytes)
+            send_requests.append(
+                {
+                    "url": req.full_url,
+                    "auth": req.get_header("Authorization"),
+                    "from": parsed_msg["From"],
+                    "to": parsed_msg["To"],
+                    "subject": parsed_msg["Subject"],
+                    "plain": parsed_msg.get_body(preferencelist=("plain",)).get_content(),
+                    "html": parsed_msg.get_body(preferencelist=("html",)).get_content(),
+                }
+            )
+            return FakeJsonResponse({"id": "gmail_msg_001"})
+        raise AssertionError(f"Unexpected URL: {req.full_url}")
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setitem(app.config, "GMAIL_CLIENT_ID", "test-client-id.apps.googleusercontent.com")
+    monkeypatch.setitem(app.config, "GMAIL_CLIENT_SECRET", "GOCSPX-fake-client-secret")
+    monkeypatch.setitem(app.config, "GMAIL_REFRESH_TOKEN", "1//0g_fake_refresh_token")
+    monkeypatch.setitem(app.config, "GMAIL_SENDER_EMAIL", "seatsure.sender@gmail.com")
+    monkeypatch.setitem(app.config, "RESEND_API_KEY", "")
+    monkeypatch.setitem(app.config, "SMTP_HOST", "")
+
+    # 1. Register user with non-Gmail address (e.g. Yahoo/Outlook) -> OTP sent via Gmail API HTTPS
+    reg = client.post(
+        "/api/auth/register",
+        json={
+            "full_name": "Gmail API User",
+            "email": "yahoo.user@yahoo.com",
+            "password": "Password123!",
+            "role": "consumer",
+        },
+    )
+    assert reg.status_code == 201
+    reg_data = reg.get_json()["data"]
+    assert reg_data["verification_required"] is True
+    assert reg_data["email_sent"] is True
+    assert len(token_requests) == 1
+    assert token_requests[0]["form"]["grant_type"] == ["refresh_token"]
+    assert len(send_requests) == 1
+    assert send_requests[0]["auth"] == "Bearer ya29.fake_access_token_xyz"
+    assert "seatsure.sender@gmail.com" in send_requests[0]["from"]
+    assert send_requests[0]["to"] == "yahoo.user@yahoo.com"
+
+    otp_match = re.search(r"verification code is:\s*(\d{6})", send_requests[0]["plain"])
+    assert otp_match is not None
+
+    verify = client.post(
+        "/api/auth/verify-email",
+        json={"email": "yahoo.user@yahoo.com", "otp": otp_match.group(1)},
+    )
+    assert verify.status_code == 200
+    assert verify.get_json()["data"]["user"]["email_verified"] is True
+
+    # 2. Forgot password + reset password confirmation also use Gmail API HTTPS
+    forgot = client.post("/api/auth/forgot-password", json={"email": "yahoo.user@yahoo.com"})
+    assert forgot.status_code == 200
+    assert forgot.get_json()["data"]["email_sent"] is True
+    assert len(send_requests) == 2
+
+    token_match = re.search(r"/reset-password\?token=([^\s<\"']+)", send_requests[1]["plain"])
+    assert token_match is not None
+
+    reset = client.post(
+        "/api/auth/reset-password",
+        json={"token": token_match.group(1), "new_password": "ResetPass789!"},
+    )
+    assert reset.status_code == 200
+    assert len(send_requests) == 3
+    assert "Password Changed" in send_requests[2]["subject"]
+
+
+def test_gmail_api_oauth_and_send_failures_never_verify_or_expose_secrets(app, client, monkeypatch):
+    secret_val = "GOCSPX-super-secret-value-999"
+    refresh_val = "1//0g_super_secret_refresh_999"
+    access_val = "ya29.super_secret_access_999"
+
+    def fake_invalid_grant(req, timeout=10):
+        raise urllib.error.HTTPError(
+            req.full_url,
+            400,
+            "Bad Request",
+            {},
+            io.BytesIO(b'{"error":"invalid_grant","error_description":"Token has been expired or revoked."}'),
+        )
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_invalid_grant)
+    monkeypatch.setitem(app.config, "GMAIL_CLIENT_ID", "test-client.apps.googleusercontent.com")
+    monkeypatch.setitem(app.config, "GMAIL_CLIENT_SECRET", secret_val)
+    monkeypatch.setitem(app.config, "GMAIL_REFRESH_TOKEN", refresh_val)
+    monkeypatch.setitem(app.config, "GMAIL_SENDER_EMAIL", "seatsure.sender@gmail.com")
+    monkeypatch.setitem(app.config, "RESEND_API_KEY", "")
+    monkeypatch.setitem(app.config, "SMTP_HOST", "")
+
+    reg = client.post(
+        "/api/auth/register",
+        json={"full_name": "Fail Gmail", "email": "gmail-fail@outlook.com", "password": "Password123!"},
+    )
+    assert reg.status_code == 201
+    data = reg.get_json()["data"]
+    assert data["email_sent"] is False
+    assert data["cooldown_seconds"] == 0
+    assert "Token has been expired or revoked" in (data["delivery_error"] or "")
+    assert secret_val not in (data["delivery_error"] or "")
+    assert refresh_val not in (data["delivery_error"] or "")
+
+    with app.app_context():
+        u = User.query.filter_by(email="gmail-fail@outlook.com").first()
+        assert u is not None
+        assert u.email_verified is False
+
+    blocked_login = client.post(
+        "/api/auth/login",
+        json={"email": "gmail-fail@outlook.com", "password": "Password123!"},
+    )
+    assert blocked_login.status_code == 403
+    assert blocked_login.get_json()["code"] == "EMAIL_NOT_VERIFIED"
+
+    # Token exchange succeeds, Gmail send endpoint returns 429 rate limit
+    def fake_send_rate_limit(req, timeout=10):
+        if "oauth2.googleapis.com" in req.full_url:
+            class TokResp:
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *args):
+                    return False
+
+                def read(self):
+                    return json.dumps({"access_token": access_val}).encode("utf-8")
+
+            return TokResp()
+        raise urllib.error.HTTPError(
+            req.full_url,
+            429,
+            "Too Many Requests",
+            {},
+            io.BytesIO(b'{"error":{"message":"User-rate limit exceeded."}}'),
+        )
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_send_rate_limit)
+    resend = client.post("/api/auth/resend-otp", json={"email": "gmail-fail@outlook.com"})
+    assert resend.status_code == 502
+    resend_json = resend.get_json()
+    assert resend_json["details"]["email_sent"] is False
+    assert "429" in resend_json["details"]["delivery_error"]
+    assert access_val not in resend_json["details"]["delivery_error"]
+
+    # Incomplete Gmail config fails cleanly without touching SMTP or claiming success
+    monkeypatch.setitem(app.config, "GMAIL_SENDER_EMAIL", "")
+    with app.app_context():
+        incomplete = send_verification_otp_email("u@example.com", "User", "123456", 5)
+        assert incomplete.delivered is False
+        assert "incomplete" in (incomplete.error or "").lower()
+
+
+def test_google_oauth_client_json_parser():
+    from authorize_gmail_oauth import DEFAULT_REDIRECT_URI, parse_google_oauth_client_json
+
+    web_parsed = parse_google_oauth_client_json(
+        {
+            "web": {
+                "client_id": "abc.apps.googleusercontent.com",
+                "client_secret": "sec-123",
+                "redirect_uris": ["https://example.com/cb", DEFAULT_REDIRECT_URI],
+            }
+        }
+    )
+    assert web_parsed["client_id"] == "abc.apps.googleusercontent.com"
+    assert web_parsed["client_secret"] == "sec-123"
+    assert web_parsed["redirect_uri"] == DEFAULT_REDIRECT_URI
+    assert web_parsed["client_type"] == "web"
+
+    installed_parsed = parse_google_oauth_client_json(
+        {
+            "installed": {
+                "client_id": "desk.apps.googleusercontent.com",
+                "client_secret": "sec-456",
+                "redirect_uris": ["http://localhost"],
+            }
+        }
+    )
+    assert installed_parsed["client_id"] == "desk.apps.googleusercontent.com"
+    assert installed_parsed["client_type"] == "installed"

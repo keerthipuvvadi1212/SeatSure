@@ -19,6 +19,8 @@ instance/
 .env.*.local
 backend/.env
 frontend/.env
+client_secret*.json
+backend/client_secret*.json
 
 # Node / Frontend
 node_modules/

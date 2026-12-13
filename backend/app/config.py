@@ -54,7 +54,16 @@ class BaseConfig:
     RATELIMIT_ENABLED = os.getenv("RATELIMIT_ENABLED", "true").lower() == "true"
     RATELIMIT_STORAGE_URI = os.getenv("RATELIMIT_STORAGE_URI", "memory://")
 
-    # Email / Resend HTTPS API & SMTP Settings
+    # Email / Gmail API (HTTPS), Resend API (HTTPS) & SMTP Settings
+    GMAIL_CLIENT_ID = os.getenv("GMAIL_CLIENT_ID", "").strip()
+    GMAIL_CLIENT_SECRET = os.getenv("GMAIL_CLIENT_SECRET", "").strip()
+    GMAIL_REFRESH_TOKEN = os.getenv("GMAIL_REFRESH_TOKEN", "").strip()
+    GMAIL_SENDER_EMAIL = os.getenv("GMAIL_SENDER_EMAIL", "").strip()
+    GMAIL_TOKEN_URL = os.getenv("GMAIL_TOKEN_URL", "https://oauth2.googleapis.com/token").strip()
+    GMAIL_API_SEND_URL = os.getenv(
+        "GMAIL_API_SEND_URL",
+        "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+    ).strip()
     RESEND_API_KEY = os.getenv("RESEND_API_KEY", "").strip()
     RESEND_FROM_EMAIL = os.getenv("RESEND_FROM_EMAIL", "").strip()
     RESEND_API_URL = os.getenv("RESEND_API_URL", "https://api.resend.com/emails").strip()
@@ -96,6 +105,10 @@ class TestingConfig(BaseConfig):
     }
     ENABLE_SWEEPER = False
     RATELIMIT_ENABLED = False
+    GMAIL_CLIENT_ID = ""
+    GMAIL_CLIENT_SECRET = ""
+    GMAIL_REFRESH_TOKEN = ""
+    GMAIL_SENDER_EMAIL = ""
     RESEND_API_KEY = ""
     RESEND_FROM_EMAIL = ""
     SMTP_HOST = ""
