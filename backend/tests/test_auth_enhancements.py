@@ -892,3 +892,63 @@ def test_google_oauth_client_json_parser():
     )
     assert installed_parsed["client_id"] == "desk.apps.googleusercontent.com"
     assert installed_parsed["client_type"] == "installed"
+
+
+def test_production_password_reset_url_uses_vercel_origin_never_localhost(
+    app, client, register_and_login, monkeypatch
+):
+    from app.config import PRODUCTION_FRONTEND_ORIGIN, ProductionConfig, resolve_frontend_base_url
+
+    # Development fallback retains localhost when not on Render/production
+    monkeypatch.delenv("RENDER", raising=False)
+    assert resolve_frontend_base_url(None, is_production=False) == "http://localhost:5173"
+    assert resolve_frontend_base_url("http://localhost:5173/", is_production=False) == "http://localhost:5173"
+
+    # ProductionConfig refuses empty or localhost FRONTEND_BASE_URL values
+    monkeypatch.setenv("DATABASE_URL", "postgresql://user:pass@localhost:5432/seatsure")
+    monkeypatch.setenv("SECRET_KEY", "prod-secret-key-value")
+    monkeypatch.setenv("JWT_SECRET_KEY", "prod-jwt-secret-key-value")
+
+    monkeypatch.delenv("FRONTEND_BASE_URL", raising=False)
+    assert ProductionConfig().FRONTEND_BASE_URL == PRODUCTION_FRONTEND_ORIGIN
+
+    monkeypatch.setenv("FRONTEND_BASE_URL", "")
+    assert ProductionConfig().FRONTEND_BASE_URL == PRODUCTION_FRONTEND_ORIGIN
+
+    monkeypatch.setenv("FRONTEND_BASE_URL", "http://localhost:5173")
+    assert ProductionConfig().FRONTEND_BASE_URL == PRODUCTION_FRONTEND_ORIGIN
+
+    monkeypatch.setenv("FRONTEND_BASE_URL", "https://seat-sure-jvd6.vercel.app/")
+    assert ProductionConfig().FRONTEND_BASE_URL == PRODUCTION_FRONTEND_ORIGIN
+
+    # End-to-end forgot-password flow in production mode sends Vercel URL, never localhost
+    register_and_login("Prod Reset User", "prod-reset@example.com", password="OldPassword123!")
+
+    captured = {}
+
+    def fake_send_reset(to_email, full_name, reset_url, expires_minutes=15):
+        captured["email"] = to_email
+        captured["reset_url"] = reset_url
+        return EmailDeliveryResult(delivered=True)
+
+    monkeypatch.setattr("app.services.auth_service.send_password_reset_email", fake_send_reset)
+    monkeypatch.setitem(app.config, "TESTING", False)
+    monkeypatch.setitem(app.config, "DEBUG", False)
+    monkeypatch.setitem(app.config, "FRONTEND_BASE_URL", "http://localhost:5173")
+
+    res = client.post("/api/auth/forgot-password", json={"email": "prod-reset@example.com"})
+    assert res.status_code == 200
+    assert captured["reset_url"].startswith(f"{PRODUCTION_FRONTEND_ORIGIN}/reset-password?token=")
+    assert "localhost" not in captured["reset_url"].lower()
+
+    # Single-use reset token still works
+    token = captured["reset_url"].split("token=")[-1]
+    monkeypatch.setattr(
+        "app.services.auth_service.send_password_changed_email",
+        lambda *a, **k: EmailDeliveryResult(delivered=True),
+    )
+    complete = client.post(
+        "/api/auth/reset-password",
+        json={"token": token, "new_password": "NewProdPassword456!"},
+    )
+    assert complete.status_code == 200

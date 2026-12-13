@@ -19,6 +19,19 @@ def _parse_cors_origins(raw: str | None, *, include_production: bool = True) -> 
     return origins
 
 
+def resolve_frontend_base_url(raw: str | None, *, is_production: bool = False) -> str:
+    """Resolve frontend base URL, refusing empty or localhost fallbacks in production."""
+    cleaned = (raw or "").strip().rstrip("/")
+    is_local = cleaned.lower().startswith(
+        ("http://localhost", "https://localhost", "http://127.0.0.1", "https://127.0.0.1")
+    )
+    if is_production or os.getenv("RENDER", "").strip().lower() == "true":
+        if not cleaned or is_local:
+            return PRODUCTION_FRONTEND_ORIGIN
+        return cleaned
+    return cleaned or "http://localhost:5173"
+
+
 def _normalize_database_url(url: str | None) -> str | None:
     """Normalize postgres:// URLs from PaaS providers (e.g., Render) to psycopg3 driver."""
     if not url:
@@ -50,7 +63,10 @@ class BaseConfig:
     SWEEPER_INTERVAL_SECONDS = int(os.getenv("SWEEPER_INTERVAL_SECONDS", "10"))
     ENABLE_SWEEPER = os.getenv("ENABLE_SWEEPER", "true").lower() == "true"
     CORS_ORIGINS = _parse_cors_origins(os.getenv("CORS_ORIGINS", DEFAULT_DEV_CORS_ORIGINS))
-    FRONTEND_BASE_URL = os.getenv("FRONTEND_BASE_URL", "http://localhost:5173").rstrip("/")
+    FRONTEND_BASE_URL = resolve_frontend_base_url(
+        os.getenv("FRONTEND_BASE_URL"),
+        is_production=os.getenv("FLASK_ENV", "").strip().lower() == "production",
+    )
     RATELIMIT_ENABLED = os.getenv("RATELIMIT_ENABLED", "true").lower() == "true"
     RATELIMIT_STORAGE_URI = os.getenv("RATELIMIT_STORAGE_URI", "memory://")
 
@@ -129,7 +145,10 @@ class ProductionConfig(BaseConfig):
             os.getenv("CORS_ORIGINS", PRODUCTION_FRONTEND_ORIGIN),
             include_production=True,
         )
-        self.FRONTEND_BASE_URL = os.getenv("FRONTEND_BASE_URL", PRODUCTION_FRONTEND_ORIGIN).rstrip("/")
+        self.FRONTEND_BASE_URL = resolve_frontend_base_url(
+            os.getenv("FRONTEND_BASE_URL"),
+            is_production=True,
+        )
 
 
 CONFIG_MAP = {

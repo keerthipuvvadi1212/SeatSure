@@ -1,4 +1,5 @@
 import hashlib
+import os
 import re
 import secrets
 from datetime import timedelta
@@ -7,6 +8,7 @@ from flask_jwt_extended import create_access_token
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from werkzeug.security import check_password_hash, generate_password_hash
+from app.config import resolve_frontend_base_url
 from app.extensions import db
 from app.models.auth_security import EmailOTP, PasswordResetToken
 from app.models.user import Provider, Role, User, UserRole, canonicalize_role
@@ -447,7 +449,14 @@ def request_password_reset(data: dict) -> dict:
     record_audit_log(user.id, "user.password_reset_requested", "user", user.id, {})
     db.session.commit()
 
-    frontend_base = current_app.config.get("FRONTEND_BASE_URL", "http://localhost:5173")
+    is_prod = (
+        not current_app.config.get("DEBUG", False)
+        and not current_app.config.get("TESTING", False)
+    ) or os.getenv("FLASK_ENV", "").strip().lower() == "production"
+    frontend_base = resolve_frontend_base_url(
+        current_app.config.get("FRONTEND_BASE_URL"),
+        is_production=is_prod,
+    )
     reset_url = f"{frontend_base}/reset-password?token={raw_token}"
     delivery = send_password_reset_email(user.email, user.full_name, reset_url, expires_minutes=max(1, ttl // 60))
     return {
